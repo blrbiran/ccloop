@@ -320,7 +320,9 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 
 # 📌 Orca 那条线（单节滚动 —— 每轮就地更新、不新增 Orca 章节）
 
-- **2026-11-28（Orca 会话 `1cdb9811`、`8fa3052e`）**：本仓仅更新交接，无需 repin。Orca 的验收完整性 #562/#564/#558/#580、review 证据指引 #544、接受冲突留痕 #542/#557 已合推，验收与部署状态见 Orca handoff §3 最新一节。ccloop 契约、collect 与执行器均沿用原实现。Orca 仍使用含 #519/#520/#553 的 pin，按其 `package.json`／`package-lock.json` 核验。测得测试条数缺口不可豁免的裁定仍待人审。
+- **2026-11-29（Orca 会话 `f24a1838`）**：本仓**零代码改动、pin 不变**（Orca 仍钉 `cf4f9b4`，含 #519/#520/#553；按 `package.json`／`package-lock.json`／`node_modules/ccloop/dist/build-info.json` 现核一致）。本轮对 82 条 issue 做了逐仓核查：**ccloop 的 #519（网关可恢复 reconnect 行不再判死阶段）、#520（stalled run 保留已观测用量下界）、#553（plan/verify 非法 final JSON 有界诊断）均判 FIXED**，代码在 `src/runtime/codex/protocol.ts`／`codexAdapter.ts`，已在 pin 内；未做的是各自「一次真付费 run 重放」的现场复核（见 Orca handoff 与本轮总结）。Orca 本轮 Orca 代码也零改动，只做全量门与面板/daemon 部署验证。
+
+- **2026-11-28（Orca 会话 `1cdb9811`、`8fa3052e`）**：本仓仅更新交接，无需 repin。Orca 的验收完整性 #562/#564/#558/#580、review 证据指引 #544、接受冲突留痕 #542/#557 已合推，验收与部署状态见 Orca handoff §3 最新一节。ccloop 契约、collect 与执行器均沿用原实现。Orca 仍使用含 #519/#520/#553 的 pin，按其 `package.json`／`package-lock.json` 核验。
 
 - **2026-11-27（Orca 会话 `ed65fdb8`）复核**：本仓运行时代码未改，无须 repin。Orca 的依赖仍含 #519/#520/#553。#519 已覆盖报告中的网关重连措辞和后续完成，通用重连措辞和 rate-limit 折叠一致性仍有待复测。#520 把 watchdog stall 下界单列展示，控制器主导的中止与已结算用量保留原口径。#553 已为整份 plan/verify final 的非法 JSON 提供有界诊断，带前言及解析器未给偏移的形状仍有诊断缺口。聚焦验证见 Orca handoff。
 
