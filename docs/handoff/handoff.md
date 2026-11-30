@@ -320,7 +320,7 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 
 # 📌 Orca 那条线（单节滚动 —— 每轮就地更新、不新增 Orca 章节）
 
-- **2026-11-29（Orca 会话 `f24a1838`）**：本仓**零代码改动、pin 不变**（Orca 仍钉 `cf4f9b4`，含 #519/#520/#553；按 `package.json`／`package-lock.json`／`node_modules/ccloop/dist/build-info.json` 现核一致）。本轮对 82 条 issue 做了逐仓核查：**ccloop 的 #519（网关可恢复 reconnect 行不再判死阶段）、#520（stalled run 保留已观测用量下界）、#553（plan/verify 非法 final JSON 有界诊断）均判 FIXED**，代码在 `src/runtime/codex/protocol.ts`／`codexAdapter.ts`，已在 pin 内；未做的是各自「一次真付费 run 重放」的现场复核（见 Orca handoff 与本轮总结）。Orca 本轮 Orca 代码也零改动，只做全量门与面板/daemon 部署验证。
+- **2026-11-30（Orca 会话 `a07c0d29`）**：本仓运行时代码未改，Orca 仍使用含 #519/#520/#553 的历史 pin `cf4f9b4`。在该 pin 的独立 `git clone --local` 构建上运行 `CCLOOP_CACHE_DIR=<隔离目录> node scripts/validate-codex-adapter.mjs --codex <本机 codex> --model group/never-stuck --output <新目录>`：plan、execute 均 completed（用量各 18,261、92,426 tokens），合计超过脚本的 100,000 软预算，终态 `exhausted`，verify 未进入；清理 unresolved 为空，金额未知。事件里没有 reconnect error，未触发 stall 或坏 final，**不能当作 #519/#520/#553 的异常现场复验**。注意 macOS `/tmp` 是 `/private/tmp` 的别名：脚本入口使用规范路径，否则入口相等判断让它退出 0 却什么都不跑。证据在本机会话临时目录 `/private/tmp/orca-live-check.f7d0mouP/acceptance/`。这不是 Orca group 端到端验收；后续工作见 Orca handoff。
 
 - **2026-11-28（Orca 会话 `1cdb9811`、`8fa3052e`）**：本仓仅更新交接，无需 repin。Orca 的验收完整性 #562/#564/#558/#580、review 证据指引 #544、接受冲突留痕 #542/#557 已合推，验收与部署状态见 Orca handoff §3 最新一节。ccloop 契约、collect 与执行器均沿用原实现。Orca 仍使用含 #519/#520/#553 的 pin，按其 `package.json`／`package-lock.json` 核验。
 
