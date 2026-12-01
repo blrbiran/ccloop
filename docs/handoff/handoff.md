@@ -320,7 +320,7 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 
 # 📌 Orca 那条线（单节滚动 —— 每轮就地更新、不新增 Orca 章节）
 
-- **2026-12-01 晚（Orca 会话 `68a5e25a`，接手轮）**：**本仓零代码改动，pin 不动**。Orca 本轮 9 笔都在 Orca 侧；#539 的 flaky 验收三轮评审后明确**不改 ccloop 合同**（Orca 自己在五处重跑 requiredChecks，合同镜像 strict，且 `# tests N` 不含 #539 实测的 472/473），改走 `preexistingFailures` 的第四答案；#592 的三态进程读取只动 Orca 自己的锁与 store。Orca 仍钉 `cf4f9b4`。
+- **2026-12-01（Orca 会话 `68a5e25a` → `94b2f66d`）**：**本仓零代码改动，pin 不动**（Orca 仍钉 `cf4f9b4`）。#539 明确**不改 ccloop 合同**（Orca 自己在五处重跑 requiredChecks，合同镜像 strict，`# tests N` 不含 #539 实测的 472/473）；人最终选了 Orca 侧逐 run 的 `accept-attempt --accept-red`，**ccloop 自己的 run 内重试照旧花第一、二次尝试**——若要省这笔，需要另立 ccloop 合同设计（让已声明的检查 `safeToRetry=false`），未立项。#592 的三态进程读取与 chain record 放宽都只动 Orca。
 
 - **2026-12-01（Orca 会话 `a166a5aa`，#605）**：已钉的普通 loop 在 required check 拒绝后发布完整 verification，Orca 可在已有 collector 接纳时提取最终 attempt 的命令。仅验证恢复分支可能未发布 task-result verification，Orca 留空。跨仓契约与 pin 无须改动。详见 Orca `docs/superpowers/specs/2026-12-01-final-required-check-command-design.md`。
 
