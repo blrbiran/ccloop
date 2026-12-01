@@ -320,6 +320,8 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 
 # 📌 Orca 那条线（单节滚动 —— 每轮就地更新、不新增 Orca 章节）
 
+- **2026-12-01 晚（Orca 会话 `68a5e25a`，接手轮）**：**本仓零代码改动，pin 不动**。Orca 本轮 9 笔都在 Orca 侧；#539 的 flaky 验收三轮评审后明确**不改 ccloop 合同**（Orca 自己在五处重跑 requiredChecks，合同镜像 strict，且 `# tests N` 不含 #539 实测的 472/473），改走 `preexistingFailures` 的第四答案；#592 的三态进程读取只动 Orca 自己的锁与 store。Orca 仍钉 `cf4f9b4`。
+
 - **2026-12-01（Orca 会话 `a166a5aa`，#605）**：已钉的普通 loop 在 required check 拒绝后发布完整 verification，Orca 可在已有 collector 接纳时提取最终 attempt 的命令。仅验证恢复分支可能未发布 task-result verification，Orca 留空。跨仓契约与 pin 无须改动。详见 Orca `docs/superpowers/specs/2026-12-01-final-required-check-command-design.md`。
 
 - **2026-11-30 晚（Orca 会话 `53437b74`，接手轮）**：**本仓零代码改动，不需要 repin**；Orca 仍钉含 #519/#520/#553 的 `cf4f9b4`。本轮 Orca 侧合入 #604（失败澄清轮在 `requirement show`/`group brief` 里给出 `recovery retry --group` 出口，quota 变体先等配额）、#603（落地检查的 `not-run` 命令折叠成计数，不再逐条显示）、#599 判据 4（缺必需 flag 的拒绝附动词示例）；均不触碰 ccloop 契约。**#605 未做**：最终失败命令在 collector 的异步存储里，同步卡片不读它；`drive.lastFailure` 可能是更早 attempt 的，不能拿来充数。ccmem 侧只新增 #568/#576 设计稿（显式到期＋归因），未迁移生产库。
