@@ -43,6 +43,8 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 ## 当前状态
 
 > **Orca 会话 `5d3d0c09`（2026-11-25）：本仓 main 已由 agent 推（人本轮授权「repin 需要时可 push ccloop」），Orca 随后 repin 到这笔 main 尖。** 远端一律 `/usr/bin/git ls-remote` 现测。
+>
+> **Orca 会话 `eea3b4cf`（2026-12-02）：本仓零代码改动，Orca pin 仍 `cf4f9b4`。** 有两件 ccloop 侧该知道的：①Orca 的真 ccloop E2E 用 `ORCA_CCLOOP_BIN` 时必须给 realpath（`/tmp/...` 软链会被 Orca 拒为 `control-binary-invalid`）；②本机同级检出的 `dist/` 是 11-25 从 `1546e3e` 构建的，**比 pin 旧**——要对 pin 取证就在 `git clone --local` 副本里 checkout pin 再 `npm run build`（本会话这样跑过 Orca #548 的四个真 ccloop E2E，5/5）。Orca 本轮的改动（#542 closing 轮、#548 clarify v5／split v10 等）只动 Orca 的 prompt 与校验，不改协议。
 
 ### 最新（2026-11-26，Orca Batch 70）—— #493 Codex phase 私有目录检查
 
