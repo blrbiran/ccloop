@@ -1,0 +1,56 @@
+RUN  v3.2.7 <ROOT>
+
+ ❯ tests/flaky.test.js (1 test | 1 failed) 6ms
+   × flaky one 5ms
+     → expected 1 to be 2 // Object.is equality
+ ✓ tests/unhandled.test.js (2 tests) 24ms
+
+ Test Files  1 failed | 1 passed (2)
+      Tests  1 failed | 2 passed (3)
+     Errors  1 error
+   Start at  00:35:41
+   Duration  596ms (transform 43ms, setup 0ms, collect 97ms, tests 30ms, environment 0ms, prepare 207ms)
+
+JSON report written to <ROOT>/report.json
+
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/flaky.test.js > flaky one
+AssertionError: expected 1 to be 2 // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 2[39m
+[31m+ 1[39m
+
+ ❯ tests/flaky.test.js:2:35
+      1| import { it, expect } from "vitest";
+      2| it("flaky one", () => { expect(1).toBe(2); });
+       |                                   ^
+      3| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯
+
+Vitest caught 1 unhandled error during the test run.
+This might cause false positive tests. Resolve unhandled errors to make sure your tests are not affected.
+
+⎯⎯⎯⎯⎯ Uncaught Exception ⎯⎯⎯⎯⎯
+Error: late
+ ❯ Timeout._onTimeout tests/unhandled.test.js:2:58
+      1| import { it, expect } from "vitest";
+      2| it("leaks a rejection", () => { setTimeout(() => { throw new Error("la…
+       |                                                          ^
+      3| it("waits", async () => { await new Promise((r) => setTimeout(r, 20));…
+      4| 
+ ❯ listOnTimeout node:internal/timers:585:17
+ ❯ processTimers node:internal/timers:521:7
+
+This error originated in "tests/unhandled.test.js" test file. It doesn't mean the error was thrown inside the file itself, but while it was running.
+The latest test that might've caused the error is "waits". It might mean one of the following:
+- The error was thrown, while Vitest was running this test.
+- If the error occurred after the test had been completed, this was the last documented test before it was thrown.
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯

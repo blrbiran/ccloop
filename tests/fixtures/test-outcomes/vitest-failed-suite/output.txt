@@ -1,0 +1,50 @@
+RUN  v3.2.7 <ROOT>
+
+ ✓ tests/unhandled.test.js (2 tests) 43ms
+ ✓ tests/ok.test.js (1 test) 2ms
+
+ Test Files  1 failed | 2 passed (3)
+      Tests  3 passed (3)
+     Errors  1 error
+   Start at  00:34:24
+   Duration  873ms (transform 102ms, setup 0ms, collect 93ms, tests 45ms, environment 0ms, prepare 413ms)
+
+JSON report written to <ROOT>/report.json
+
+
+⎯⎯⎯⎯⎯⎯ Failed Suites 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/broken.test.js [ tests/broken.test.js ]
+Error: Cannot find module './does-not-exist.js' imported from '<ROOT>/tests/broken.test.js'
+ ❯ tests/broken.test.js:1:1
+      1| import "./does-not-exist.js";
+       | ^
+      2| import { it } from "vitest";
+      3| it("never", () => {});
+
+Caused by: Error: Failed to load url ./does-not-exist.js (resolved id: ./does-not-exist.js) in <ROOT>/tests/broken.test.js. Does the file exist?
+ ❯ loadAndTransform ../vitest/node_modules/vite/dist/node/chunks/config.js:22907:33
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯
+
+Vitest caught 1 unhandled error during the test run.
+This might cause false positive tests. Resolve unhandled errors to make sure your tests are not affected.
+
+⎯⎯⎯⎯⎯ Uncaught Exception ⎯⎯⎯⎯⎯
+Error: late
+ ❯ Timeout._onTimeout tests/unhandled.test.js:2:58
+      1| import { it, expect } from "vitest";
+      2| it("leaks a rejection", () => { setTimeout(() => { throw new Error("la…
+       |                                                          ^
+      3| it("waits", async () => { await new Promise((r) => setTimeout(r, 20));…
+      4| 
+ ❯ listOnTimeout node:internal/timers:585:17
+ ❯ processTimers node:internal/timers:521:7
+
+This error originated in "tests/unhandled.test.js" test file. It doesn't mean the error was thrown inside the file itself, but while it was running.
+The latest test that might've caused the error is "waits". It might mean one of the following:
+- The error was thrown, while Vitest was running this test.
+- If the error occurred after the test had been completed, this was the last documented test before it was thrown.
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯

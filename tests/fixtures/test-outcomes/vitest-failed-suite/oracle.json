@@ -1,0 +1,16 @@
+{
+  "runner": "vitest",
+  "runnerVersion": "3.2.7",
+  "command": "vitest run",
+  "source": "machine report of the same run",
+  "tests": 3,
+  "failed": 0,
+  "runnerErrors": 1,
+  "failing": [],
+  "files": [
+    "package.json",
+    "tests/broken.test.js",
+    "tests/ok.test.js",
+    "tests/unhandled.test.js"
+  ]
+}

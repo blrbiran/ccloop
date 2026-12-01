@@ -1,0 +1,30 @@
+{
+  "runner": "node",
+  "runnerVersion": "22.23.4",
+  "command": "node --test",
+  "source": "machine report of the same run",
+  "tests": 4,
+  "failed": 2,
+  "runnerErrors": 0,
+  "failing": [
+    {
+      "file": null,
+      "testPath": [
+        "math",
+        "nested",
+        "fails"
+      ]
+    },
+    {
+      "file": null,
+      "testPath": [
+        "top level fails"
+      ]
+    }
+  ],
+  "files": [
+    "package.json",
+    "test/math.test.js",
+    "test/ok.test.js"
+  ]
+}

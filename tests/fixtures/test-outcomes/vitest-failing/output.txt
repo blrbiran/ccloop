@@ -1,0 +1,49 @@
+RUN  v3.2.7 <ROOT>
+
+ ❯ tests/math.test.js (3 tests | 2 failed) 6ms
+   ✓ math > adds 1ms
+   × math > nested > fails › with arrow 4ms
+     → expected 2 to be 3 // Object.is equality
+   × top level fails 0ms
+     → boom
+ ✓ tests/ok.test.js (1 test) 1ms
+
+ Test Files  1 failed | 1 passed (2)
+      Tests  2 failed | 2 passed (4)
+   Start at  00:34:12
+   Duration  570ms (transform 49ms, setup 0ms, collect 52ms, tests 8ms, environment 0ms, prepare 257ms)
+
+JSON report written to <ROOT>/report.json
+
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/math.test.js > math > nested > fails › with arrow
+AssertionError: expected 2 to be 3 // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 3[39m
+[31m+ 2[39m
+
+ ❯ tests/math.test.js:5:52
+      3|   it("adds", () => { expect(1 + 1).toBe(2); });
+      4|   describe("nested", () => {
+      5|     it("fails › with arrow", () => { expect(1 + 1).toBe(3); });
+       |                                                    ^
+      6|   });
+      7| });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  tests/math.test.js > top level fails
+Error: boom
+ ❯ tests/math.test.js:8:37
+      6|   });
+      7| });
+      8| it("top level fails", () => { throw new Error("boom"); });
+       |                                     ^
+      9| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯

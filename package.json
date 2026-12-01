@@ -10,6 +10,13 @@
   "bin": {
     "ccloop": "dist/cli.js"
   },
+  "exports": {
+    "./package.json": "./package.json",
+    "./test-outcomes": {
+      "types": "./dist/src/testOutcomes/testOutcomes.d.ts",
+      "default": "./dist/src/testOutcomes/testOutcomes.js"
+    }
+  },
   "files": [
     "dist/cli.js",
     "dist/cli.d.ts",

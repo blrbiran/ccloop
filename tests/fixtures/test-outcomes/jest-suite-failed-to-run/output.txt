@@ -1,0 +1,32 @@
+FAIL tests/broken.test.js
+  ● Test suite failed to run
+
+    Cannot find module './missing' from 'tests/broken.test.js'
+
+    > 1 | require("./missing"); it("never", () => {});
+        | ^
+      2 |
+
+      at Resolver._throwModNotFoundError (../jest/node_modules/jest-resolve/build/index.js:1031:11)
+      at Object.require (tests/broken.test.js:1:1)
+
+FAIL tests/mixed.test.js
+  ● fails
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 2
+    Received: 1
+
+    > 1 | it("passes", () => { expect(1).toBe(1); }); it("fails", () => { expect(1).toBe(2); });
+        |                                                                           ^
+      2 |
+
+      at Object.toBe (tests/mixed.test.js:1:75)
+
+Test Suites: 2 failed, 2 total
+Tests:       1 failed, 1 passed, 2 total
+Snapshots:   0 total
+Time:        1.183 s
+Ran all test suites.
+Test results written to: report.json

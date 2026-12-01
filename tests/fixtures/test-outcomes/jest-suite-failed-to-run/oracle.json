@@ -1,0 +1,22 @@
+{
+  "runner": "jest",
+  "runnerVersion": "30.5.2",
+  "command": "jest",
+  "source": "machine report of the same run",
+  "tests": 2,
+  "failed": 1,
+  "runnerErrors": 1,
+  "failing": [
+    {
+      "file": "tests/mixed.test.js",
+      "testPath": [
+        "fails"
+      ]
+    }
+  ],
+  "files": [
+    "package.json",
+    "tests/broken.test.js",
+    "tests/mixed.test.js"
+  ]
+}

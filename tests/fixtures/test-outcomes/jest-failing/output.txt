@@ -1,0 +1,36 @@
+FAIL tests/math.test.js
+  ● math › nested › fails > with gt
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 3
+    Received: 2
+
+      2 |   it("adds", () => { expect(1 + 1).toBe(2); });
+      3 |   describe("nested", () => {
+    > 4 |     it("fails > with gt", () => { expect(1 + 1).toBe(3); });
+        |                                                 ^
+      5 |   });
+      6 | });
+      7 | it("top level fails", () => { throw new Error("boom"); });
+
+      at Object.toBe (tests/math.test.js:4:49)
+
+  ● top level fails
+
+    boom
+
+      5 |   });
+      6 | });
+    > 7 | it("top level fails", () => { throw new Error("boom"); });
+        |                                     ^
+      8 |
+
+      at Object.<anonymous> (tests/math.test.js:7:37)
+
+Test Suites: 1 failed, 1 passed, 2 total
+Tests:       2 failed, 2 passed, 4 total
+Snapshots:   0 total
+Time:        1.361 s
+Ran all test suites.
+Test results written to: report.json

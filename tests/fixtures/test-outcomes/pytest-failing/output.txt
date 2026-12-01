@@ -1,0 +1,30 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.9.6, pytest-8.4.2, pluggy-1.6.0
+rootdir: <ROOT>
+collected 4 items
+
+tests/test_math.py .FF                                                   [ 75%]
+tests/test_ok.py .                                                       [100%]
+
+=================================== FAILURES ===================================
+____________________________ TestNested.test_fails _____________________________
+
+self = <test_math.TestNested object at 0x108586100>
+
+    def test_fails(self):
+>       assert 1 + 1 == 3
+E       assert (1 + 1) == 3
+
+tests/test_math.py:6: AssertionError
+________________________________ test_top_fails ________________________________
+
+    def test_top_fails():
+>       raise ValueError("boom")
+E       ValueError: boom
+
+tests/test_math.py:9: ValueError
+- generated xml file: <ROOT>/report.xml -
+=========================== short test summary info ============================
+FAILED tests/test_math.py::TestNested::test_fails - assert (1 + 1) == 3
+FAILED tests/test_math.py::test_top_fails - ValueError: boom
+========================= 2 failed, 2 passed in 0.07s ==========================

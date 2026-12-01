@@ -1,0 +1,35 @@
+{
+  "runner": "jest",
+  "runnerVersion": "30.5.2",
+  "command": "jest",
+  "source": "machine report of the same run",
+  "tests": 2,
+  "failed": 1,
+  "runnerErrors": 0,
+  "failing": [
+    {
+      "file": "tests/lib.test.js",
+      "testPath": [
+        "flaky one"
+      ]
+    }
+  ],
+  "files": [
+    "coverage/clover.xml",
+    "coverage/coverage-final.json",
+    "coverage/lcov-report/base.css",
+    "coverage/lcov-report/block-navigation.js",
+    "coverage/lcov-report/favicon.png",
+    "coverage/lcov-report/index.html",
+    "coverage/lcov-report/lib.js.html",
+    "coverage/lcov-report/prettify.css",
+    "coverage/lcov-report/prettify.js",
+    "coverage/lcov-report/sort-arrow-sprite.png",
+    "coverage/lcov-report/sorter.js",
+    "coverage/lcov.info",
+    "lib.js",
+    "package.json",
+    "tests/lib.test.js"
+  ],
+  "runnerSignalNotInReport": "Jest: Coverage for statements (75%) does not meet \"global\" threshold (100%)"
+}

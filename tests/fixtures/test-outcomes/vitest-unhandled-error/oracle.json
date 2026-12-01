@@ -1,0 +1,23 @@
+{
+  "runner": "vitest",
+  "runnerVersion": "3.2.7",
+  "command": "vitest run",
+  "source": "machine report of the same run",
+  "tests": 3,
+  "failed": 1,
+  "runnerErrors": 0,
+  "failing": [
+    {
+      "file": "tests/flaky.test.js",
+      "testPath": [
+        "flaky one"
+      ]
+    }
+  ],
+  "files": [
+    "package.json",
+    "tests/flaky.test.js",
+    "tests/unhandled.test.js"
+  ],
+  "runnerSignalNotInReport": "Errors  1 error"
+}

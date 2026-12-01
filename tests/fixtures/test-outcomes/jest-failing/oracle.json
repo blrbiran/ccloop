@@ -1,0 +1,31 @@
+{
+  "runner": "jest",
+  "runnerVersion": "30.5.2",
+  "command": "jest",
+  "source": "machine report of the same run",
+  "tests": 4,
+  "failed": 2,
+  "runnerErrors": 0,
+  "failing": [
+    {
+      "file": "tests/math.test.js",
+      "testPath": [
+        "math",
+        "nested",
+        "fails > with gt"
+      ]
+    },
+    {
+      "file": "tests/math.test.js",
+      "testPath": [
+        "top level fails"
+      ]
+    }
+  ],
+  "files": [
+    "package-lock.json",
+    "package.json",
+    "tests/math.test.js",
+    "tests/ok.test.js"
+  ]
+}

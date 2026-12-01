@@ -1,0 +1,28 @@
+{
+  "runner": "pytest",
+  "runnerVersion": "7.1.2",
+  "command": "pytest",
+  "source": "machine report of the same run",
+  "tests": 4,
+  "failed": 2,
+  "runnerErrors": 0,
+  "failing": [
+    {
+      "file": "tests/test_math.py",
+      "testPath": [
+        "TestNested",
+        "test_fails"
+      ]
+    },
+    {
+      "file": "tests/test_math.py",
+      "testPath": [
+        "test_top_fails"
+      ]
+    }
+  ],
+  "files": [
+    "tests/test_math.py",
+    "tests/test_ok.py"
+  ]
+}

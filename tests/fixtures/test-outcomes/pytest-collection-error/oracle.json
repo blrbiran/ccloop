@@ -1,0 +1,14 @@
+{
+  "runner": "pytest",
+  "runnerVersion": "7.1.2",
+  "command": "pytest",
+  "source": "machine report of the same run",
+  "tests": 1,
+  "failed": 0,
+  "runnerErrors": 1,
+  "failing": [],
+  "files": [
+    "tests/test_broken.py",
+    "tests/test_mixed.py"
+  ]
+}
