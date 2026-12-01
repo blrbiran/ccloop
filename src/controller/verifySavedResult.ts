@@ -146,7 +146,7 @@ export async function recoverSavedResultEntry(runDir:string,state:RunState,loade
   if(!allowResult)throw Error("revoked authority");
   const b=await readPrivateFile(runDir,join(runDir,"saved-result-completion.json")),hash=JSON.parse((await readPrivateFile(runDir,join(runDir,"saved-result-completion-hash.json"))).toString());
   if(sha(b)!==hash.hash)throw Error("completion hash");
-  const result=JSON.parse(b.toString()),{tokenUsage,usageEvidence,modelUsage,...core}=result.verification;
+  const result=JSON.parse(b.toString()),{tokenUsage,usageEvidence,modelUsage,checkOutcomes:_ccloopRecord,...core}=result.verification;
   verificationSchema.parse(core);
   if(!Number.isSafeInteger(tokenUsage)||tokenUsage<0||result.schema!=="ccloop-saved-result-completion-v1"||result.packageHash!==state.savedResult?.packageHash
    ||!result.state.savedResult?.entry||result.state.currentAttempt!==1||result.state.attemptsUsed!==1||!["succeeded","failed","exhausted","cancelled","blocked_waiting_human"].includes(result.state.status)
@@ -172,7 +172,7 @@ export async function recoverSavedResultEntry(runDir:string,state:RunState,loade
   try{modified=entry.candidateHash!==await candidateFingerprint(join(runDir,"worktrees/attempt-1"))||entry.protectedInputsHash!==await protectedInputHash(runDir);}catch{modified=true;}
   if(modified)return {...state,status:"failed",waitingOnHuman:false,stopReason:"saved-result-modified-during-verification",lastTransitionAt:new Date().toISOString(),budgetSnapshot};
   try{
-   const raw=JSON.parse((await readPrivateFile(runDir,join(runDir,"attempts/1/verify.json"))).toString()),{tokenUsage,usageEvidence,modelUsage,...core}=raw;
+   const raw=JSON.parse((await readPrivateFile(runDir,join(runDir,"attempts/1/verify.json"))).toString()),{tokenUsage,usageEvidence,modelUsage,checkOutcomes:_ccloopRecord,...core}=raw;
    if(verificationSchema.parse(core).approved===false)return {...state,status:"failed",waitingOnHuman:false,stopReason:"saved-result-verification-rejected",lastTransitionAt:new Date().toISOString(),budgetSnapshot};
   }catch{ /* No complete validated rejection artifact. */ }
   return {...state,status:"blocked_waiting_human",waitingOnHuman:true,stopReason:allowResult?"saved-result-verification-interrupted":"saved-result-source-stale",lastTransitionAt:new Date().toISOString(),

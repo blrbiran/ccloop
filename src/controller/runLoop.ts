@@ -8,6 +8,7 @@ import type { MaterializedAgentConfigV1 } from "../agents/types.js";
 import { captureExecutionFormatFailure, ExecutionFormatFailure, resolveCheckpointOriginalBase } from "./executionFormatFailure.js";
 import { bindExhaustedCandidate, captureExhaustedCompletion } from "./exhaustedCompletion.js";
 import {captureOmpWithoutFinal,bindOmpWithoutFinal} from "./ompWithoutFinal.js";
+import { changedPathsSinceRunBase, exitOf, judgeRedCheck, recordCheckBase, type CheckOutcomeV1 } from "./intermittentChecks.js";
 import { remainingTokens, minTokenCeiling, budgetAmountSchema, liveTokenThreshold, LIVE_TOKEN_STOP_REASON, type BudgetAmount, type TokenPolicy } from "../budget/tokenPolicy.js";
 import { ceilingReachedAtBoundary, LIVE_CEILING_STOP_REASON, phaseCeilingThreshold, type LiveCeiling } from "../budget/liveCeiling.js";
 import { execFile } from "node:child_process";
@@ -101,6 +102,8 @@ type RequiredChecksOutcome =
       evidence: string[];
       // Ruling A (spec 2026-10-20-verifier-sees-checks-and-last-failure-design.md §4.1): raw streams for the verify prompt.
       results: RequiredCheckResult[];
+      // Intermittent checks (Orca spec 2026-12-02 §8.C): present iff a check's first run was red and it was judged.
+      checkOutcomes?: CheckOutcomeV1[];
     }
   | {
       passed: false;
@@ -225,9 +228,23 @@ async function runRequiredChecks(
   // Multi-repo runs (spec 2026-10-24-multi-dir-projects §11.4): an extra repository's checks are shown as `[<key>] <command>`;
   // the primary's carry no label, so their evidence bytes are as before.
   label = "",
+  // Intermittent checks (Orca spec 2026-12-02 §8.C): present only under the contract's "rerun-v1"; it reads the change's
+  // own paths from git. Absent, a red check is run once and reported exactly as before.
+  changedPaths?: () => Promise<string[] | null>,
 ): Promise<RequiredChecksOutcome> {
   const evidence: string[] = [];
   const results: RequiredCheckResult[] = [];
+  const checkOutcomes: CheckOutcomeV1[] = [];
+  const runOnce = async (rawCommand: string) => {
+    try {
+      const { stdout, stderr } = await execFileAsync("sh", ["-lc", rawCommand], { cwd: worktreePath, signal: abortSignal, maxBuffer: 10 * 1024 * 1024 });
+      return { exit: "0", stdout, stderr };
+    } catch (error) {
+      if (isAbortError(error)) throw error;
+      const execError = error as ExecFileError;
+      return { exit: exitOf(execError), stdout: execError.stdout ?? "", stderr: execError.stderr ?? "" };
+    }
+  };
 
   for (const [checkIndex,rawCommand] of requiredChecks.entries()) {
     const command = `${label}${rawCommand}`;
@@ -245,6 +262,15 @@ async function runRequiredChecks(
       }
 
       const execError = error as ExecFileError;
+      const judged = changedPaths === undefined ? undefined
+        : await judgeRedCheck(command, worktreePath, { exit: exitOf(execError), stdout: execError.stdout ?? "", stderr: execError.stderr ?? "" },
+          () => runOnce(rawCommand), changedPaths);
+      if (judged !== undefined) checkOutcomes.push(judged.outcome);
+      if (judged?.green) {
+        evidence.push(buildRequiredCheckEvidence(command, "passed", judged.green.stdout, judged.green.stderr), judged.line!);
+        results.push({ command, stdout: judged.green.stdout, stderr: judged.green.stderr });
+        continue;
+      }
       return {
         passed: false,
         verification: {
@@ -256,18 +282,20 @@ async function runRequiredChecks(
           evidence: [
             ...evidence,
             buildRequiredCheckEvidence(command, "failed", execError.stdout ?? "", execError.stderr ?? "", execError),
+            ...(judged?.line ? [judged.line] : []),
           ],
           pauseSignals: [],
           stopSignals: [],
           // A required-check failure makes no provider call, so usage is a measured zero, not
           // the absent-usage `null` Orca reads as "unknown and can't settle the run".
           tokenUsage: 0,
+          ...(checkOutcomes.length > 0 ? { checkOutcomes } : {}),
         },
       };
     }
   }
 
-  return { passed: true, evidence, results };
+  return { passed: true, evidence, results, ...(checkOutcomes.length > 0 ? { checkOutcomes } : {}) };
 }
 
 function evidenceIncludes(evidence: string[], requirement: string): boolean {
@@ -320,7 +348,14 @@ async function runVerification(
     context.abortSignal,
     checkRunner,
     checkFailureRetryable,
+    "",
+    // Intermittent checks (Orca spec 2026-12-02 §8.C): the primary repository's checks, outside saved-result recovery
+    // (whose checks run once each under its durable no-replay records).
+    contract.verification.intermittentChecks === "rerun-v1" && checkRunner === undefined
+      ? () => changedPathsSinceRunBase(context.runDir, context.worktreePath) : undefined,
   );
+  const checkOutcomes = requiredChecks.passed ? requiredChecks.checkOutcomes : undefined;
+  const ownOutcomes = checkOutcomes === undefined ? {} : { checkOutcomes };
 
   if (!requiredChecks.passed) {
     return requiredChecks.verification;
@@ -330,7 +365,7 @@ async function runVerification(
   for (const extra of context.extraWorktrees ?? []) {
     const extraChecks = await runRequiredChecks(extra.requiredChecks, extra.worktreePath, primaryTargetPaths, context.abortSignal, undefined, checkFailureRetryable, `[${extra.key}] `);
     if (!extraChecks.passed) {
-      return { ...extraChecks.verification, evidence: [...requiredChecks.evidence, ...extraChecks.verification.evidence] };
+      return { ...extraChecks.verification, evidence: [...requiredChecks.evidence, ...extraChecks.verification.evidence], ...ownOutcomes };
     }
     requiredChecks.evidence.push(...extraChecks.evidence);
     requiredChecks.results.push(...extraChecks.results);
@@ -349,15 +384,18 @@ async function runVerification(
       // A command verifier makes no provider call, so usage is a measured zero, not the
       // absent-usage `null` Orca reads as "unknown and can't settle the run".
       tokenUsage: 0,
+      ...ownOutcomes,
     });
   }
 
   await beforeVerifier?.();
   const notes = await takeLiveNotes?.() ?? {};
-  const verification = await adapter.verify({ ...context, requiredCheckResults: requiredChecks.results, ...notes });
+  // checkOutcomes is ccloop's own record of the checks it ran; an agent verifier's answer never supplies it.
+  const { checkOutcomes: _notTheVerifiers, ...verification } = await adapter.verify({ ...context, requiredCheckResults: requiredChecks.results, ...notes });
   return enforceVerificationContract(contract, {
     ...verification,
     evidence: [...requiredChecks.evidence, ...verification.evidence],
+    ...ownOutcomes,
   });
 }
 
@@ -2041,6 +2079,12 @@ export async function runLoopFromState(
         infraRetryUsed = true;
         await appendEvent(runDir, { type: "workspace_retry", at: new Date().toISOString(), detail: String(error) });
       }
+    }
+
+    // Intermittent checks (Orca spec 2026-12-02 §8.C): the run base the change is read against, the commit the run's first
+    // attempt started from (initializedBase when it was frozen, else the new worktree's HEAD), kept for later attempts.
+    if (contract.verification.intermittentChecks === "rerun-v1" && !recovery) {
+      await recordCheckBase(runDir, initializedBase ?? (await execFileAsync("/usr/bin/git", ["rev-parse", "HEAD^{commit}"], { cwd: worktreePath })).stdout.trim());
     }
 
     // A continuation workspace is fully hash- and state-verified before an

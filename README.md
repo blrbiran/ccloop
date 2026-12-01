@@ -325,6 +325,28 @@ agent is never wider than the rule, and a rule a kind cannot enforce is reported
 `refused` rather than silently accepted. When the contract has rules and the run wrote `run/tool-rules.json`, `collect`
 returns it as `toolRules`.
 
+### 5.3 Intermittent required checks
+
+`verification.intermittentChecks` is optional; its one value is `"rerun-v1"`. Absent, a red required check is run once
+and handled exactly as before. With it, a primary-repository required check whose first run is red is re-run whole and
+unchanged, at most twice, stopping at the first exit 0. Every run has the same bound, the verify phase's own timeout:
+ccloop has no per-check timeout, so a re-run the phase deadline cuts ends the phase as a hanging check does. The check
+passes only when a re-run exits 0 **and** no failing test any run named is in a file the change touched **and** the change
+touched no test support (fixtures and helpers under a test directory, `conftest.py`, `*.setup.*`, a runner's config);
+when a red run's failing tests cannot be read, it passes only if the change touched no test file at all. The change is
+read from git, never from the agent's reported `changedFiles`: `git diff --name-only <run base>` plus untracked files,
+where the run base is the commit the run's first attempt started from (`intermittent-check-base.json`, §8).
+
+Failing tests are read from the runner's default output: node:test TAP, vitest, jest and pytest (`src/testOutcomes/`).
+A check that passes this way passes in the same attempt; a rejection keeps its category (`required-check-failed`) and
+`safeToRetry`, with one evidence line naming why. Each judged check is recorded in `verify.json` as `checkOutcomes`
+(command, exits, verdict, classification, failing tests, the owned ones, touched test files); ccloop writes that field
+and drops one from an agent verifier's answer. Not judged: extra repositories' checks, setup commands, and saved-result
+recovery, whose checks still run once each.
+
+The same reader and rule are a library entry, `ccloop/test-outcomes` (`parseTestOutcomes`, `judgeObservations`,
+`isTestPath`, `isTestSupportPath`, `testIdKey`); `package.json`'s `exports` also keeps `ccloop/package.json` resolvable.
+
 ---
 
 ## 6. Agents and adapters
@@ -552,12 +574,13 @@ After a run finishes, the run directory looks like this (`agent-selection.json` 
 ├── loop-state.json         # state-machine snapshot (atomic write)
 ├── owner-record.json       # ownership: epoch, process instance id, last lease renewal
 ├── owner-transfer.json     # only when ownership was handed over
+├── intermittent-check-base.json   # only under verification.intermittentChecks: the run base the change is read against
 ├── events.jsonl            # append-only event stream, one event per line
 ├── attempts/
 │   └── 1/
 │       ├── plan.json           # plan phase output
 │       ├── execution.json      # execute phase output
-│       ├── verify.json         # verify phase output (approved / evidence)
+│       ├── verify.json         # verify phase output (approved / evidence; checkOutcomes when a check was judged, §5.3)
 │       ├── diff.patch          # this attempt's actual diff
 │       ├── commits.json        # every published attempt commit, primary first (multi-repo runs)
 │       ├── dirs.json           # each extra repository's observed changed paths (multi-repo runs)

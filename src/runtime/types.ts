@@ -284,6 +284,8 @@ export type VerificationResult = {
   usageEvidence?: UsageEvidence;
   /** Orca accounts plan B2 (2026-10-07): claude's per-model breakdown of tokenUsage, absent when not known. */
   modelUsage?: ModelUsageV1[];
+  /** Intermittent checks (Orca spec 2026-12-02 §8.C): ccloop's record of each judged check; never an agent verifier's. */
+  checkOutcomes?: import("../controller/intermittentChecks.js").CheckOutcomeV1[];
 };
 
 export interface RuntimeAdapter {

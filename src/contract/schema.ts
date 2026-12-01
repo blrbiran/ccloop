@@ -105,6 +105,10 @@ export const loopContractSchema = z
         evidenceRequired: z.array(z.string()).default([]),
         // A contract author, not the verifier type alone, attests that the checks decide the goal.
         commandChecksDecideGoal: z.literal(true).optional(),
+        // Intermittent required checks (Orca spec 2026-12-02-test-outcomes-across-runners-and-flaky-design.md §8.C): optional,
+        // no default -- absent leaves the contract and the run byte-identical. "rerun-v1": a red required check is re-run
+        // whole, and passes only by the rule in src/controller/intermittentChecks.ts.
+        intermittentChecks: z.literal("rerun-v1").optional(),
       })
       .strict(),
     escalationAndExit: z
