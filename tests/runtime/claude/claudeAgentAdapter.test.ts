@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentError, type MaterializedAgentConfigV1 } from "../../../src/agents/types.js";
 import { proveStopped, type StopProofRecord } from "../../../src/control/stopProof.js";
 import { ClaudeAgentAdapter, ClaudePhaseAborted, claudeRunnerPath, readObservedTokens } from "../../../src/runtime/claude/claudeAgentAdapter.js";
@@ -372,6 +372,40 @@ describe("ClaudeAgentAdapter, the execute result written after a stop (consolida
     expect(result).toMatchObject({ completionStatus: "partial", changedFiles: ["partial.txt"] });
     const { pid } = JSON.parse(await readFile(f.marker, "utf8")) as { pid: number };
     await expect.poll(() => alive(pid), { timeout: 2_000 }).toBe(false);
+  }, 30_000);
+
+  // Same class as the codex runner's (Orca session f2558b8e): when the grace period runs out the adapter sends SIGKILL and
+  // finish() at once sends another. When the group has died in between but is not yet reaped, macOS answers kill() on it with
+  // EPERM (probe: SIGKILL a detached `sleep`, block the loop, kill again -> EPERM; after reaping -> ESRCH). Taking that for an
+  // I/O failure rewrote the stop already decided (here: aborted) as io-error. The double SIGKILL needs a runner that outlives
+  // the grace (a starved or wedged one; ours answers a plan's SIGTERM at once), so the runner is SIGSTOPped before the abort:
+  // it cannot act on SIGTERM, and SIGKILL still ends it. The stub delivers the real signal and answers every group kill after
+  // the first SIGKILL with EPERM, so the race is taken every time.
+  it("keeps the abort when the dead, unreaped group answers the follow-up kill with EPERM", async () => {
+    const f = await fixture("hang", {}, { killGraceMs: 300 });
+    const real = process.kill.bind(process);
+    const killed = new Set<number>();
+    let eperm = 0;
+    const spy = vi.spyOn(process, "kill").mockImplementation(((pid: number, signal?: NodeJS.Signals | number) => {
+      if (pid < 0 && killed.has(pid)) { eperm++; try { real(pid, signal); } catch { /* already gone */ } throw Object.assign(new Error("kill EPERM"), { code: "EPERM", errno: -1, syscall: "kill" }); }
+      if (pid < 0 && signal === "SIGKILL") killed.add(pid);
+      return real(pid, signal);
+    }) as typeof process.kill);
+    try {
+      const abort = new AbortController();
+      const running = new ClaudeAgentAdapter(f.config).plan({ ...f.context, abortSignal: abort.signal }).then((value) => ({ value }), (error: unknown) => ({ error }));
+      await waitFor(f.marker);
+      const root = join(f.runDir, "claude", "1", "plan");
+      const [call] = await readdir(root);
+      const { pid } = JSON.parse(await readFile(join(root, call!, "process.json"), "utf8")) as { pid: number };
+      process.kill(pid, "SIGSTOP");
+      abort.abort();
+      await running;
+      expect(eperm, "precondition: a kill after the group's SIGKILL was answered with EPERM").toBeGreaterThan(0);
+      const outcome = JSON.parse(await readFile(join(root, call!, "outcome.json"), "utf8"));
+      expect(outcome.reason).toBe("aborted");
+      expect(outcome.ioError).toBeUndefined();
+    } finally { spy.mockRestore(); }
   }, 30_000);
 
   it("rewritten (R5) from SubprocessClaudeAdapter's partial-outcome criterion: a runner that fails during execute returns its partial", async () => {

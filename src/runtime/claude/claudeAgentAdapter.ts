@@ -300,10 +300,13 @@ export class ClaudeAgentAdapter implements RuntimeAdapter {
       // pre-created above, so their modes are unchanged and chunks land in the order they arrive.
       let stdoutFd: number | undefined, stderrFd: number | undefined;
       let killTimer: NodeJS.Timeout | undefined, drainTimer: NodeJS.Timeout | undefined;
+      // ESRCH: the group is gone. EPERM: on macOS kill() answers EPERM for a group whose members have all died but are not yet
+      // reaped -- the window between the grace SIGKILL and finish()'s own SIGKILL. Nothing is left to signal in either case;
+      // treating EPERM as io-error rewrote a stop already decided (Orca session f2558b8e; same class as the codex runner's).
       const kill = (signal: NodeJS.Signals) => {
         if (child.pid === undefined) return;
         try { process.kill(-child.pid, signal); }
-        catch (e) { if ((e as NodeJS.ErrnoException).code !== "ESRCH") { ioError = String(e); result.reason = "io-error"; } }
+        catch (e) { const code = (e as NodeJS.ErrnoException).code; if (code !== "ESRCH" && code !== "EPERM") { ioError = String(e); result.reason = "io-error"; } }
       };
       const finish = () => {
         if (done) return;
