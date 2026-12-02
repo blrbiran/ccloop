@@ -167,7 +167,10 @@ export async function runCodexPhase(config:CodexConfig, request:PhaseRequest, ex
     // pre-created above, so its mode is unchanged and chunks land in the order they arrive.
     let stderrFd:number|undefined;
     let killTimer:NodeJS.Timeout|undefined,drainTimer:NodeJS.Timeout|undefined;
-    const kill=(signal:NodeJS.Signals)=>{if(child.pid!==undefined){try{process.kill(-child.pid,signal);}catch(e){if((e as NodeJS.ErrnoException).code!=="ESRCH"){ioError=String(e);result.reason="io-error";}}}};
+    // ESRCH: the group is gone. EPERM: on macOS kill() answers EPERM for a group whose members have all died but are not yet
+    // reaped -- the window between the grace SIGKILL and finish()'s own SIGKILL. Nothing is left to signal in either case;
+    // treating EPERM as io-error rewrote a stall, timeout or abort already decided (Orca session f2558b8e; same class as 50cdc72).
+    const kill=(signal:NodeJS.Signals)=>{if(child.pid!==undefined){try{process.kill(-child.pid,signal);}catch(e){const code=(e as NodeJS.ErrnoException).code;if(code!=="ESRCH"&&code!=="EPERM"){ioError=String(e);result.reason="io-error";}}}};
     const finish=()=>{
       if(done)return;done=true;
       kill("SIGKILL");

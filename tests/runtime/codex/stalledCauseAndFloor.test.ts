@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { runLoop } from "../../../src/controller/runLoop.js";
 import { CodexAdapter } from "../../../src/runtime/codex/codexAdapter.js";
 import { parseCodexConfig } from "../../../src/runtime/codex/protocol.js";
@@ -45,6 +45,32 @@ describe("Orca #262 (1): an aborted codex execute whose call had already stalled
     expect(String(out.error?.message)).toMatch(/^codex-stalled: /);
     expect(attachedCause(out.error)?.classification.cause).toBe("stalled");
   }, 90_000);
+
+  // The red above under load (Orca session f2558b8e): outcome.json said reason io-error, ioError "Error: kill EPERM". After the
+  // grace period the runner sends SIGKILL and finish() at once sends another; when the child has died in between but is not
+  // yet reaped, macOS answers kill() on its group with EPERM (probe: SIGKILL a detached `sleep`, block the loop, kill again
+  // -> EPERM; after reaping -> ESRCH). Only ESRCH was tolerated, so the stall already decided was rewritten as io-error --
+  // which Orca books differently (usage floor, tester #520). The stub delivers the real signal and answers every group kill
+  // after the first SIGKILL with EPERM, the way that window does, so the race is taken every time.
+  it("keeps the stall when the dead, unreaped group answers the follow-up kill with EPERM", async () => {
+    const real = process.kill.bind(process);
+    const killed = new Set<number>();
+    const spy = vi.spyOn(process, "kill").mockImplementation(((pid: number, signal?: NodeJS.Signals | number) => {
+      if (pid < 0 && killed.has(pid)) { try { real(pid, signal); } catch { /* already gone */ } throw Object.assign(new Error("kill EPERM"), { code: "EPERM", errno: -1, syscall: "kill" }); }
+      if (pid < 0 && signal === "SIGKILL") killed.add(pid);
+      return real(pid, signal);
+    }) as typeof process.kill);
+    try {
+      const f = await codex("ignore-term", { idleTimeoutMs: 2_000, killGraceMs: 300, timeoutMs: 60_000 });
+      const out = await settle(f.adapter.execute({ ...f.context, plan: { summary: "p", primaryTargetPaths: ["answer.txt"] } })) as { error?: Error; value?: unknown };
+      expect(killed.size, "precondition: the call was stopped with SIGKILL").toBe(1);
+      const [call] = await f.calls();
+      const outcome = JSON.parse(await readFile(join(call!, "outcome.json"), "utf8"));
+      expect(outcome.reason).toBe("stalled");
+      expect(outcome.ioError).toBeUndefined();
+      expect(attachedCause(out.error)?.classification.cause).toBe("stalled");
+    } finally { spy.mockRestore(); }
+  }, 60_000);
 });
 
 it("Orca #262 end to end: runLoop with the codex adapter books the stall, not budget-exhausted", async () => {
