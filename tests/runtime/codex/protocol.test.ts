@@ -39,16 +39,42 @@ describe("Codex protocol", () => {
     expect(decodeCodexResult("plan", events, final).tokenUsage).toBe(15);
     expect(() => decodeCodexUsage(reconnect + "\n", true)).toThrow("codex-event-error");
   });
-  it("rejects reconnect-like near matches even when a later completion follows", () => {
-    const nearMatches = [
+  // Orca tester #519: codex words the reason after the retry counter per cause, so only the prefix is read; a later
+  // turn.completed is what makes the row harmless (the test above and below keep it fatal without one).
+  // Ruling: human, 2026-12-03, Orca session 9dc99821 (relayed verbatim by its controller): 「ccloop #519 那条测试，回「同意改写，按 (a)+(b)」」.
+  // It names "rejects reconnect-like near matches even when a later completion follows" (from 17d6961), which held that any
+  // reconnect row not in the exact 504-sample wording stays fatal even when the turn completes. Rewritten whole into the two
+  // tests below: (a) any wording after "Reconnecting... k/N" (1 <= k <= N) is recoverable only when a turn.completed follows;
+  // (b) a row that does not start with that counter stays fatal even when the turn completes.
+  it("accepts any wording after the reconnect counter when a later completion follows", () => {
+    const reworded = [
       reconnectMessage + " trailing text",
       "Reconnecting... 1/5 (stream disconnected before completion: request failed)",
-      reconnectMessage.replace("1/5", "2/1"),
+      "Reconnecting... 2/5 (stream disconnected before completion: idle timeout waiting for SSE)",
+      "Reconnecting... 5/5",
     ];
-    for (const message of nearMatches) {
+    for (const message of reworded) {
+      const reconnect = JSON.stringify({ type: "error", message }) + "\n";
+      expect(decodeCodexUsage(reconnect + good, true).tokenUsage).toBe(15);
+      expect(() => decodeCodexUsage(reconnect, true)).toThrow("codex-event-error");
+    }
+  });
+  it("rejects rows that do not start with codex's reconnect counter even when a later completion follows", () => {
+    const nonReconnects = [
+      reconnectMessage.replace("1/5", "2/1"),
+      reconnectMessage.replace("1/5", "0/5"),
+      reconnectMessage.replace("1/5", "1/"),
+      reconnectMessage.replace("1/5", "15"),
+      "reconnecting... 1/5 (idle timeout)",
+      "Reconnecting 1/5 (idle timeout)",
+      "stream error: Reconnecting... 1/5 (idle timeout)",
+      "fixture mid-stream error",
+    ];
+    for (const message of nonReconnects) {
       const events = JSON.stringify({ type: "error", message }) + "\n" + good;
       expect(() => decodeCodexUsage(events)).toThrow("codex-event-error");
     }
+    expect(() => decodeCodexUsage(JSON.stringify({ type: "error" }) + "\n" + good)).toThrow("codex-event-error");
   });
   it("keeps a reconnect error fatal after completion and when a turn fails", () => {
     const reconnect = JSON.stringify({ type: "error", message: reconnectMessage });

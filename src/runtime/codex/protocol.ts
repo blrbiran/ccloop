@@ -83,10 +83,13 @@ export function executeWireJsonSchema(): Record<string, unknown> {
 
 const record = (x: unknown): x is Record<string,unknown> => x !== null && typeof x === "object" && !Array.isArray(x);
 const integer = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+// Orca tester #519: only codex's own retry prefix is read, never the reason after it, which codex words per cause
+// (gateway 504, idle timeout, ...). The guard is the outcome: CodexUsageFold keeps such a row fatal unless a turn.completed
+// follows it, and the adapter separately requires exit 0 and a valid final.
 function reconnectDiagnostic(message: unknown): boolean {
   if (typeof message !== "string") return false;
-  const match = /^Reconnecting\.\.\. ([1-5])\/([1-5]) \(stream disconnected before completion: .+error sending request for url \([^()\r\n]+\) \((?:408|429|5\d\d): you can retry your request\)\)$/.exec(message);
-  return match !== null && Number(match[1]) <= Number(match[2]);
+  const match = /^Reconnecting\.\.\. (\d+)\/(\d+)(?!\d)/.exec(message);
+  return match !== null && Number(match[1]) >= 1 && Number(match[1]) <= Number(match[2]);
 }
 export type PhaseResults = {plan:AttemptPlan; execute:ExecutionResult; verify:VerificationResult};
 /**

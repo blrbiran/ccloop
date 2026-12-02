@@ -18,6 +18,15 @@ describe("Codex runtime adapter",()=>{
     const f=await fixture("reconnect-then-usage");
     expect(await new CodexAdapter(f.config).plan(f.context)).toMatchObject({summary:"fixture",primaryTargetPaths:["answer.txt"],tokenUsage:15});
   });
+  // Orca tester #519: a reconnect worded as codex's idle timeout, not the gateway 504 the first sample had, must not
+  // cost a finished phase; the same row without a later turn.completed still fails it although exit is 0 and the final valid.
+  it("accepts a differently worded reconnect only when the turn then completes",async()=>{
+    const f=await fixture("reconnect-idle-then-usage");
+    for(const phase of ["plan","execute","verify"] as const)expect(await new CodexAdapter(f.config)[phase](f.context)).toMatchObject({tokenUsage:15});
+    const g=await fixture("reconnect-idle-no-usage");
+    for(const phase of ["plan","verify"] as const)await expect(new CodexAdapter(g.config)[phase](g.context)).rejects.toThrow("codex-event-error");
+    await expect(new CodexAdapter(g.config).execute(g.context)).rejects.toThrow("codex-event-error");
+  });
   it("rejects nonzero exit despite a complete final message",async()=>{
     const f=await fixture("nonzero");await expect(new CodexAdapter(f.config).execute(f.context)).rejects.toThrow("codex-exit-error");
   });

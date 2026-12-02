@@ -325,6 +325,11 @@ process.stdin.on("end",()=>{
     const error=JSON.stringify({type:"error",message:"Reconnecting... 1/5 (stream disconnected before completion: TokenSwitch: timeout: request timeout: error sending request for url (https://example.invalid/responses) (504: you can retry your request))"})+"\n";
     process.stdout.write(error+events);return;
   }
+  // Orca tester #519: a reconnect worded as an idle timeout; `-no-usage` prints the agent message but no turn.completed.
+  if(mode==="reconnect-idle-then-usage"||mode==="reconnect-idle-no-usage") {
+    const error=JSON.stringify({type:"error",message:"Reconnecting... 2/5 (stream disconnected before completion: idle timeout waiting for SSE)"})+"\n";
+    process.stdout.write(error+(mode==="reconnect-idle-then-usage"?events:events.split("\n")[0]+"\n"));return;
+  }
   // Tester follow-up E §1 (Orca issue #249): mode `error-then-usage` prints a synthetic mid-stream `error` row and then the
   // default mode's events (an agent message and turn.completed with usage 12 + 3), after the default final answer;
   // `error-no-usage` prints the same `error` row and agent message but no turn.completed.
