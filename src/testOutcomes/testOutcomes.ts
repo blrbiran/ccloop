@@ -11,6 +11,10 @@
  * tests it names equal the runner's failure count and the runner reports no non-test error (vitest `Errors` or a failed
  * suite, jest "Test suite failed to run" or an unmet coverage threshold, pytest `error`s). Anything else is `ambiguous`;
  * an output with no recognized summary is `unsupported`. Nothing is guessed (Rule 5: code decides, no model).
+ *
+ * A fifth, counts only: node:test's spec reporter, which node 22.23.4 and 24.x print by default even into a pipe (Orca
+ * session f2558b8e, 2026-12-03). Its failure list names a failing test's leaf only, not its describe path, so it gives
+ * the runner's counts and never failing-test identities: a red is `ambiguous`.
  */
 import { createHash } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
@@ -25,7 +29,7 @@ export interface AcceptanceFailureIdentity {
 }
 
 export type FailureIdentityParseStatus = "complete" | "unsupported" | "ambiguous";
-export type OutcomeDialect = "node-tap" | "vitest" | "jest" | "pytest";
+export type OutcomeDialect = "node-tap" | "node-spec" | "vitest" | "jest" | "pytest";
 
 export interface FailureIdentityParse {
   identities: AcceptanceFailureIdentity[];
@@ -267,6 +271,18 @@ function combine(blocks: readonly FailureIdentityParse[]): FailureIdentityParse 
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// node:test spec reporter: `ℹ tests N` and `ℹ fail N`. Counts only (see the header): identities would be guesses.
+function nodeSpecBlock(text: string): DialectParse | null {
+  const totals = [...text.matchAll(/^ℹ tests (\d+)\s*$/gm)];
+  const fails = [...text.matchAll(/^ℹ fail (\d+)\s*$/gm)];
+  if (totals.length === 0 || fails.length === 0) return null;
+  // Every invocation's failures (`node --test || node --test` prints two summaries): an earlier red is not hidden.
+  const failed = fails.reduce((total, match) => total + Number(match[1]), 0);
+  return { identities: [], parseStatus: failed === 0 ? "complete" : "ambiguous", reportedFailures: failed,
+    blockCount: totals.length, tests: Number(totals.at(-1)![1]) };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // vitest default reporter: ` FAIL  <file> > <suite> > <test>`; a suite that failed to load is ` FAIL  <file> [ <file> ]`.
 
 interface DialectParse extends FailureIdentityParse { tests: number | null }
@@ -366,7 +382,7 @@ export function parseTestOutcomes(output: string, cwd: string): TestOutcomeParse
     const totals = [...text.matchAll(/^# tests (\d+)$/gm)];
     parts.push({ ...tap, tests: totals.length === 0 ? null : Number(totals.at(-1)![1]) });
   }
-  const others: Array<[OutcomeDialect, DialectParse | null]> = [["vitest", vitestBlock(text, cwd)], ["jest", jestBlock(text, cwd)], ["pytest", pytestBlock(text, cwd)]];
+  const others: Array<[OutcomeDialect, DialectParse | null]> = [["node-spec", nodeSpecBlock(text)], ["vitest", vitestBlock(text, cwd)], ["jest", jestBlock(text, cwd)], ["pytest", pytestBlock(text, cwd)]];
   const found = others.filter(([, parse]) => parse !== null) as Array<[OutcomeDialect, DialectParse]>;
   for (const [dialect, parse] of found) { dialects.push(dialect); parts.push(parse); }
   if (parts.length === 0) return { identities: [], parseStatus: "unsupported", reportedFailures: null, blockCount: 0, dialects, tests: null };

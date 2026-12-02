@@ -1,0 +1,59 @@
+
+> test
+> node --test
+
+▶ math
+  ✔ adds (0.36825ms)
+  ▶ nested
+    ✖ fails (2.007125ms)
+  ✖ nested (2.319209ms)
+✖ math (3.367667ms)
+✖ top level fails (0.124292ms)
+﹣ skipped one (0.059708ms) # SKIP
+✔ todo one (0.058084ms) # TODO
+✔ ok (0.411166ms)
+ℹ tests 6
+ℹ suites 2
+ℹ pass 2
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 1
+ℹ todo 1
+ℹ duration_ms 214.000667
+
+✖ failing tests:
+
+test at test/math.test.js:3:95
+✖ fails (2.007125ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  1 !== 2
+  
+      at TestContext.<anonymous> (file://<ROOT>/test/math.test.js:3:120)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.start (node:internal/test_runner/test:1262:17)
+      at node:internal/test_runner/test:1903:71
+      at node:internal/per_context/primordials:504:82
+      at new Promise (<anonymous>)
+      at new SafePromise (node:internal/per_context/primordials:478:3)
+      at node:internal/per_context/primordials:504:9
+      at Array.map (<anonymous>) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at test/math.test.js:4:1
+✖ top level fails (0.124292ms)
+  Error: boom
+      at TestContext.<anonymous> (file://<ROOT>/test/math.test.js:4:39)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Suite.postRun (node:internal/test_runner/test:1542:19)
+      at Suite.run (node:internal/test_runner/test:1921:10)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3)

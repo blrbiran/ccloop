@@ -1,0 +1,37 @@
+
+> textstats-acceptance@0.0.0 test
+> node --test
+
+✔ mixed case is folded to lowercase (2.436084ms)
+✔ punctuation and digits are counted (0.127167ms)
+✔ whitespace is excluded (0.116458ms)
+✔ empty and whitespace-only input give an empty object (0.85825ms)
+✔ non-ASCII letters and astral characters stay whole (0.155125ms)
+✔ non-string input throws TypeError (0.232625ms)
+✔ returns a plain object (0.068834ms)
+✔ intermittent environment probe (0.53875ms)
+✔ prints exactly the words and chars lines (116.833333ms)
+✔ chars keys are sorted, including digits after punctuation (254.662167ms)
+✔ empty file (62.204458ms)
+✔ missing argument: error on stderr, non-zero exit (71.767708ms)
+✔ unreadable file: error on stderr, non-zero exit (112.877458ms)
+✔ AC1 example: apostrophes kept, punctuation separates, digits are words (0.953583ms)
+✔ Unicode letters and digits form words (0.462041ms)
+✔ empty input returns no words (0.073ms)
+✔ input with only separators returns no words (0.061458ms)
+✔ lowercases and keeps mixed letter-digit runs together (0.067083ms)
+✔ VERSION is a semver string (0.472542ms)
+✔ ordinary text (0.652791ms)
+✔ punctuation-separated words (0.073416ms)
+✔ Unicode words (0.443708ms)
+✔ empty input and separators only (2.987167ms)
+✔ equals tokenize(text).length (0.134208ms)
+✔ non-string input throws TypeError (0.23725ms)
+ℹ tests 25
+ℹ suites 0
+ℹ pass 25
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 991.48075

@@ -93,6 +93,61 @@ describe("a parse never claims more than the runner reported", () => {
   });
 });
 
+/**
+ * Orca session f2558b8e (2026-12-03): node 22.23.4 and 24.x print the spec reporter by default even into a pipe (node 20.19.5
+ * and 22.13.1 still printed TAP there), so a passing `node --test` suite gave Orca no test count at all (`invocationTests:
+ * [null]`, base count `unavailable`), and #387's shortfall rule could never fire. These fixtures are real runs; each oracle
+ * was counted from the same run's junit report by a script, not by this parser.
+ */
+describe("node:test's spec reporter: the runner's own counts, never failing-test identities", () => {
+  const SPEC = join(import.meta.dirname, "..", "fixtures", "test-outcomes-node-spec");
+  const specNames = readdirSync(SPEC).sort();
+  interface SpecOracle { tests: number; failed: number; exit: number; files: string[] }
+  function loadSpec(name: string): { output: string; oracle: SpecOracle; cwd: string } {
+    const oracle = JSON.parse(readFileSync(join(SPEC, name, "oracle.json"), "utf8")) as SpecOracle;
+    const cwd = mkdtempSync(join(tmpdir(), "ccloop-outcomes-"));
+    dirs.push(cwd);
+    for (const file of oracle.files) { mkdirSync(dirname(join(cwd, file)), { recursive: true }); writeFileSync(join(cwd, file), ""); }
+    return { output: readFileSync(join(SPEC, name, "output.txt"), "utf8").replaceAll("<ROOT>", cwd), oracle, cwd };
+  }
+
+  it("has a passing and a failing capture", () => {
+    expect(specNames.some((name) => name.endsWith("-passing"))).toBe(true);
+    expect(specNames.some((name) => name.endsWith("-failing"))).toBe(true);
+  });
+
+  for (const name of specNames) {
+    it(`${name}: the count is the runner's own, and a red names no tests it cannot place`, () => {
+      const { output, oracle, cwd } = loadSpec(name);
+      const parse = parseTestOutcomes(output, cwd);
+      expect(parse.dialects).toEqual(["node-spec"]);
+      expect(parse.tests).toBe(oracle.tests);
+      expect(parse.reportedFailures).toBe(oracle.failed);
+      // The spec reporter's failure list names only the leaf test, not its describe path: identities would be guesses,
+      // so a red is `ambiguous` (unreadable to every consumer) and only a run with no failure is `complete`.
+      expect(parse.identities).toEqual([]);
+      expect(parse.parseStatus).toBe(oracle.failed === 0 ? "complete" : "ambiguous");
+    });
+  }
+
+  it("an output cut before the summary has no count, not a guessed one", () => {
+    const { output, cwd } = loadSpec(specNames.find((name) => name.endsWith("-passing"))!);
+    const cut = output.slice(0, output.indexOf("ℹ tests"));
+    expect(cut.length).toBeGreaterThan(0);
+    expect(parseTestOutcomes(cut, cwd)).toMatchObject({ tests: null, parseStatus: "unsupported" });
+  });
+
+  it("a red invocation earlier in the same output keeps the output from claiming it is complete", () => {
+    const red = loadSpec(specNames.find((name) => name.endsWith("-failing"))!);
+    const green = loadSpec(specNames.find((name) => name.endsWith("-passing"))!);
+    const parse = parseTestOutcomes(`${red.output}\n${green.output}`, red.cwd);
+    expect(parse.reportedFailures).toBe(red.oracle.failed);
+    expect(parse.parseStatus).toBe("ambiguous");
+    // As TAP keeps the last `# tests N`: the count of the run that printed last.
+    expect(parse.tests).toBe(green.oracle.tests);
+  });
+});
+
 describe("what a test is", () => {
   it("names the test files of the four runners and Go", () => {
     for (const path of ["a.test.ts", "src/b.spec.js", "test/c.js", "tests/d.py", "test_top.py", "pkg/x_test.go", "y_test.py", "__tests__/z.js"]) expect(isTestPath(path), path).toBe(true);

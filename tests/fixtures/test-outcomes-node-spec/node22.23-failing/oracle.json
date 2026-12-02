@@ -1,0 +1,21 @@
+{
+  "runner": "node",
+  "runnerVersion": "22.23.4",
+  "command": "node --test",
+  "reporter": "spec (node's default when stdout is not a TTY on this version)",
+  "capturedWith": "npm test -- --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=<file>; the npm header's command line is shortened to `node --test`",
+  "source": "junit machine report of the same run",
+  "exit": 1,
+  "tests": 6,
+  "failed": 2,
+  "skipped": 2,
+  "failingNames": [
+    "fails",
+    "top level fails"
+  ],
+  "files": [
+    "package.json",
+    "test/math.test.js",
+    "test/ok.test.js"
+  ]
+}

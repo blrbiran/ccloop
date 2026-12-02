@@ -1,0 +1,27 @@
+{
+  "runner": "node",
+  "runnerVersion": "24.13.0",
+  "command": "node --test",
+  "reporter": "spec (node's default when stdout is not a TTY on this version)",
+  "capturedWith": "npm test -- --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=<file>; the npm header's command line is shortened to `node --test`",
+  "source": "junit machine report of the same run",
+  "exit": 0,
+  "tests": 25,
+  "failed": 0,
+  "skipped": 0,
+  "failingNames": [],
+  "files": [
+    "package.json",
+    "bin/textstats.js",
+    "src/charFreq.js",
+    "src/tokenize.js",
+    "src/version.js",
+    "src/wordCount.js",
+    "test/charFreq.test.js",
+    "test/flaky.test.js",
+    "test/textstats.test.js",
+    "test/tokenize.test.js",
+    "test/version.test.js",
+    "test/wordCount.test.js"
+  ]
+}
