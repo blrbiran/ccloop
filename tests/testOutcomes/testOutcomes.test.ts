@@ -135,6 +135,10 @@ describe("node:test's spec reporter: the runner's own counts, never failing-test
     const cut = output.slice(0, output.indexOf("ℹ tests"));
     expect(cut.length).toBeGreaterThan(0);
     expect(parseTestOutcomes(cut, cwd)).toMatchObject({ tests: null, parseStatus: "unsupported" });
+    // Cut inside the summary, before its failure count: a total with no failure count proves nothing about the run.
+    const inside = output.slice(0, output.indexOf("ℹ suites"));
+    expect(inside).toContain("ℹ tests");
+    expect(parseTestOutcomes(inside, cwd)).toMatchObject({ tests: null, parseStatus: "unsupported" });
   });
 
   it("a red invocation earlier in the same output keeps the output from claiming it is complete", () => {
