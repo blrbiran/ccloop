@@ -9,13 +9,25 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LoopContract } from "../../src/contract/schema.js";
 import { resolveAgent } from "../../src/agents/materialize.js";
 import { canonicalHash, type LoopStartEnvelope } from "../../src/control/protocol.js";
 import { settleLostWorker } from "../../src/control/settleLostWorker.js";
 import { readAccepted, writeAccepted } from "../../src/control/store.js";
 import { workerLiveness } from "../../src/control/workerLiveness.js";
+import { collectExecution } from "../../src/control/collect.js";
+
+// The liveness-order test below injects a step at the moment collect probes the worker; unset, the probe is the real one.
+const probe = vi.hoisted(() => ({ before: null as null | (() => Promise<void>) }));
+vi.mock("../../src/control/workerLiveness.js", async (original) => {
+  const real = await original<typeof import("../../src/control/workerLiveness.js")>();
+  return { ...real, workerLiveness: async (...args: Parameters<typeof real.workerLiveness>) => {
+    const before = probe.before; probe.before = null;
+    if (before !== null) await before();
+    return await real.workerLiveness(...args);
+  } };
+});
 import { codexInstallation, writeAgentsTable } from "./agentsFixture.js";
 
 const binary = resolve("dist/cli.js"), fakeCodex = resolve("tests/fixtures/fake-codex.mjs");
@@ -282,5 +294,35 @@ describe("a settle-lost-worker interrupted after writing the failed state (Orca 
     // mutation: the worker-lost observation appended only when the state is moved -> the re-run books none and the last
     // work event carries the earlier call's known total, red
     expect(done.events.filter((e: { bucket: string }) => e.bucket === "work").at(-1).cumulative).toBeNull();
+  });
+});
+
+// Orca #273 follow-up (Orca handoff §4.0 item 5; the Orca side settles only on a repeated `lost`, commit "fix(control):
+// settle a worker ccloop reported lost only when a later collect still says so (#273)"). collect read candidate, stop
+// proof and launch first and probed the worker last, so a worker that finished between the two was reported as its stale
+// in-flight snapshot (no candidate) plus `worker: lost` -- a run that succeeded, offered to settle-lost-worker as dead.
+// The worker's finish is injected at the probe itself, the widest gap there is (deterministic, where Orca used a 3 s delay).
+describe("collect judges the worker before it reads the run (Orca #273 follow-up)", { timeout: 180_000 }, () => {
+  it("a worker that finishes while collect runs is answered by its finished state, never as a stale snapshot that is lost", async () => {
+    const f = await fixture("integration");
+    const accepted = await call(f, "accept", f.envelope); expect(accepted.code, accepted.stderr).toBe(0);
+    let finished: any;
+    await waitFor("the run's terminal", async () => { finished = await collect(f); return finished.candidate?.stopProof != null && finished.terminal !== null; });
+    const worker = (await readAccepted(f.sourceDir)).worker!.pid;
+    await waitFor("the worker to exit", () => !alive(worker));
+    // Rewind to what the worker left just before its end: launch claimed, no candidate yet.
+    const acceptedPath = join(f.sourceDir, "control", "accepted.json"), candidatePath = join(f.sourceDir, "control", "candidate.json");
+    const sealed = await readFile(acceptedPath), candidate = await readFile(candidatePath);
+    await writeAccepted(f.sourceDir, { ...(await readAccepted(f.sourceDir)), launch: "claimed" });
+    await rm(candidatePath);
+    // The worker ends while collect is running: when collect probes it, its candidate, seal and lease release are written.
+    let probed = false;
+    probe.before = async () => { probed = true; await writeFile(candidatePath, candidate, { mode: 0o600 }); await writeFile(acceptedPath, sealed, { mode: 0o600 }); };
+    const answer = await collectExecution(f.envelope, 0);
+    expect(probed).toBe(true);
+    // mutation: probe the worker after the reads (the old order) -> candidate null beside worker lost, red
+    expect(answer).not.toHaveProperty("worker");
+    expect(answer.candidate).toEqual(finished.candidate);
+    expect(answer.terminal).toEqual(finished.terminal);
   });
 });

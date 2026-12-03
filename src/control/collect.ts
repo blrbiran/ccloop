@@ -310,6 +310,14 @@ async function currentCodexUsage(input: StartEnvelopeV3, progress: ProgressV1 | 
 
 export async function collectExecution(input: StartEnvelopeV3, afterSeq: number): Promise<CollectionV1> {
   if (!safe.safeParse(afterSeq).success) throw new ControlProtocolError("control-collect-invalid");
+  // Orca #273 follow-up (Orca handoff §4.0 item 5): the worker's liveness is judged BEFORE any run state is read. A worker
+  // judged lost had stopped writing before the reads below, so they are its final state. Judged after them (as it was), a
+  // worker that finished in between read as a stale in-flight snapshot plus `worker: lost`. Probed only for a launch that
+  // could still need the report (claimed, or sealed beside an unproved candidate); whether it applies is decided below,
+  // from the state read after it.
+  const prior = await readAcceptedOptional(input.work.sourceDir);
+  const judged = prior !== null && (workerReportApplies(input, prior, false, false) || workerReportApplies(input, prior, true, false))
+    ? await workerLiveness(prior) : undefined;
   const events = (await readUsageEvents(input.work.sourceDir)).filter((event) => event.eventSeq > afterSeq);
   const storedCandidate = await readHandoffCandidate(input.work.sourceDir);
   const accepted = storedCandidate === null ? null : await readAcceptedOptional(input.work.sourceDir);
@@ -339,7 +347,8 @@ export async function collectExecution(input: StartEnvelopeV3, afterSeq: number)
   const liveNotes = await liveNotesOf(input.work.sourceDir);
   const sessionCleanup = await sessionCleanupOf(input.work.sourceDir);
   const launch = storedCandidate === null ? await readAcceptedOptional(input.work.sourceDir) : accepted;
-  const liveness = workerReportApplies(input, launch, storedCandidate !== null, terminal !== null, proof !== null) ? await workerLiveness(launch) : undefined;
+  // No judgment before the reads (the launch was claimed in between): none is made after them either; the next collect judges.
+  const liveness = workerReportApplies(input, launch, storedCandidate !== null, terminal !== null, proof !== null) ? judged : undefined;
   // An alive worker is today's in-flight run: its collect answer stays byte for byte as it was (existing criteria pin it).
   const worker = liveness?.state === "alive" ? undefined : liveness;
   const attempt = input.work.kind === "loop" && input.work.attemptDelivery === "ref-v1" && storedCandidate !== null
