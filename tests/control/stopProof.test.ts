@@ -124,6 +124,32 @@ describe("quiet execution proof", () => {
     groups.delete(pgid);
   });
 
+  // Orca session c9926f89: on macOS a registered group whose members have all died but are not yet reaped answers
+  // kill(-pgid, 0) with EPERM. The default probe read that as unknown, so a stopped run got no proof. The stub answers EPERM
+  // for a group that is really dead, the way that window does; ps then lists no member of it.
+  it("proves a stop whose dead, unreaped group answers EPERM, and not one whose live group does", async () => {
+    const f = await stoppedFixture();
+    const leader = spawn("/bin/sleep", ["30"], { detached: true, stdio: "ignore" });
+    const exited = new Promise<void>((resolveExit) => leader.once("exit", () => resolveExit()));
+    const pgid = leader.pid!;
+    groups.add(pgid);
+    const { stdout } = await execFileAsync("/bin/ps", ["-o", "lstart=", "-p", String(pgid)], { encoding: "utf8", env: { ...process.env, TZ: "UTC", LC_ALL: "C" } });
+    await writeFile(join(f.sourceDir, "control", "processes.json"), JSON.stringify([{ pid: pgid, pgid, startedAt: stdout.trim(), phase: "execute", registeredAt: new Date().toISOString() }]));
+    const real = process.kill.bind(process);
+    const spy = vi.spyOn(process, "kill").mockImplementation(((target: number, signal?: NodeJS.Signals | number) => {
+      if (target === -pgid && signal === 0) throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+      return real(target, signal);
+    }) as typeof process.kill);
+    try {
+      // Live: ps lists the sleeping leader, so the EPERM may be a member we cannot signal -- no proof.
+      expect(await proveStopped(f.record, { graceMs: 20 })).toBeNull();
+      real(-pgid, "SIGKILL");
+      await exited;
+      expect(await proveStopped(f.record, { graceMs: 20 })).toMatchObject({ executionId: "execution-1", isolated: true });
+    } finally { spy.mockRestore(); }
+    groups.delete(pgid);
+  });
+
   it("requires a sealed worker and released owner lease", async () => {
     const f = await stoppedFixture();
     await writeFile(join(f.sourceDir, "control", "processes.json"), "[]\n");

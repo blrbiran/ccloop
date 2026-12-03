@@ -16,6 +16,7 @@ import {ompHandoffArgs} from "../runtime/omp/runOmpPhase.js";
 import {foldText} from "../runtime/streamLines.js";
 import {normalizeExecutionFinal,EXECUTION_NORMALIZER_VERSION} from "../runtime/executionNormalizer.js";
 import {appendEvent} from "../persistence/fileStore.js";
+import {probeProcessGroup} from "../ownership/probeProcessGroup.js";
 import type {MaterializedAgentConfigV1} from "../agents/types.js";
 
 const exec=promisify(execFile);
@@ -54,7 +55,7 @@ export async function captureOmpWithoutFinal(input:OmpWithoutFinalCaptureInput):
   const registered=JSON.parse((await read(source,join(source,'control/processes.json'))).toString());
   if(record.phase!=='execute'||!Array.isArray(registered)||!registered.some(p=>p.phase==='execute'&&p.pid===record.pid&&p.pgid===record.pgid&&p.startedAt===record.startedAt)
    ||(await readdir(join(runDir,'omp',String(attempt)))).includes('verify'))throw Error('saved-result-process-authority-invalid');
-  for(const p of registered){try{process.kill(-p.pgid,0);throw Error('saved-result-process-not-settled');}catch(e){if((e as NodeJS.ErrnoException).code!=='ESRCH')throw e;}}
+  for(const p of registered){const state=probeProcessGroup(p.pgid);if(state==='present')throw Error('saved-result-process-not-settled');if(state!=='gone')throw state.error;}
   const events=(await read(source,join(call,'events.jsonl'))).toString();
   const stream=foldText(events,new OmpStream({phase:'execute',selector:config.selection.model,...(actual.executionPolicy.toolRules===undefined?{}:{toolRules:{rules:actual.executionPolicy.toolRules,requiredChecks:actual.verification.requiredChecks}})}));
   if(stream.toolRule?.value()!==null&&stream.toolRule!==null)throw Error('saved-result-tool-rule-violated');

@@ -2,6 +2,7 @@ import { readdir, readFile, access } from "node:fs/promises";
 import { join } from "node:path";
 import { appendEvent } from "../persistence/fileStore.js";
 import { readProcessStart } from "./ownerLiveness.js";
+import { probeProcessGroup } from "./probeProcessGroup.js";
 
 export const REAP_GRACE_MS = 5_000;
 export const REAP_TIMEOUT_MS = 15_000;
@@ -48,8 +49,8 @@ function parseRegistered(text: string): Registered | null {
 }
 
 function defaultProbe(pgid: number): "gone" | "present" | { error: string } {
-  try { process.kill(-pgid, 0); return "present"; }
-  catch (e) { const code = (e as NodeJS.ErrnoException).code; return code === "ESRCH" ? "gone" : { error: String(code) }; }
+  const state = probeProcessGroup(pgid);
+  return typeof state === "string" ? state : { error: String(state.error.code) };
 }
 
 /** Spec §4.2. Only calls the adapter never finished (no outcome.json); reaps only an exact lstart match; refuses when unsure; every refusal reason leads with the call directory it concerns. */

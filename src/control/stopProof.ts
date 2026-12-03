@@ -6,6 +6,7 @@ import { canonicalJson, type ArtifactRefV1 } from "./protocol.js";
 import type { AcceptedRecordV1 } from "./store.js";
 import { atomicReplacePrivateFile, readPrivateFile } from "./paths.js";
 import { writeEvidence } from "./evidence.js";
+import { probeProcessGroup } from "../ownership/probeProcessGroup.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -98,13 +99,9 @@ async function ownerReleased(sourceDir: string): Promise<boolean> {
 }
 
 async function defaultProbe(processRecord: RegisteredProcessV1): Promise<ProbeResult> {
-  try {
-    process.kill(-processRecord.pgid, 0);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ESRCH") return "quiet";
-    return "unknown";
-  }
+  const state = probeProcessGroup(processRecord.pgid);
+  if (state === "gone") return "quiet";
+  if (state !== "present") return "unknown";
 
   try {
     const { stdout } = await execFileAsync("/bin/ps", ["-o", "lstart=", "-p", String(processRecord.pid)], {

@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { readProcessStart } from "../../src/ownership/ownerLiveness.js";
 import { reapRunProcesses } from "../../src/ownership/reapRunProcesses.js";
 
@@ -109,6 +109,44 @@ describe("reapRunProcesses (spec 4.2: reap only what is certainly ours, refuse o
     const r = await reapRunProcesses(run, { probeGroup: () => ({ error: "EPERM" }), signalGroup: () => {}, sleep: async () => {} });
     expect(r.ok === false && r.reason).toContain(`${dir}: process group 999999: EPERM`);
     expect(await events(run)).toBe("");
+  });
+
+  // Orca session c9926f89: on macOS a group whose members have all died but are not yet reaped answers kill(-pgid, 0) with
+  // EPERM. The default probe used to report that as an error and the reaper refused a run that had nothing left to reap.
+  // The stub answers EPERM for a group that is really dead, the way that window does; ps then lists no member of it.
+  it("skips an unfinished call whose dead, unreaped group answers EPERM", async () => {
+    const run = await newRun();
+    const pid = await spawnGroup(false);
+    await register(await callDir(run), pid);
+    process.kill(-pid, "SIGKILL");
+    for (let i = 0; i < 200 && alive(pid); i++) await new Promise((r) => setTimeout(r, 10));
+    const real = process.kill.bind(process);
+    const spy = vi.spyOn(process, "kill").mockImplementation(((target: number, signal?: NodeJS.Signals | number) => {
+      if (target === -pid && signal === 0) throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+      return real(target, signal);
+    }) as typeof process.kill);
+    try { expect(await reapRunProcesses(run)).toEqual({ ok: true, reaped: 0 }); }
+    finally { spy.mockRestore(); }
+    expect(await events(run)).toBe("");
+  });
+
+  // The other half: EPERM for a group ps still lists alive (the pgid reused by another user, a setuid member) is not ours
+  // to call gone -- skipping it would leave a live group running under a run the reaper reports clean.
+  it("still refuses an unfinished call whose live group answers EPERM", async () => {
+    const run = await newRun();
+    const pid = await spawnGroup(false);
+    const dir = await callDir(run);
+    await register(dir, pid);
+    const real = process.kill.bind(process);
+    const spy = vi.spyOn(process, "kill").mockImplementation(((target: number, signal?: NodeJS.Signals | number) => {
+      if (target === -pid && signal === 0) throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+      return real(target, signal);
+    }) as typeof process.kill);
+    try {
+      const r = await reapRunProcesses(run);
+      expect(r.ok === false && r.reason).toContain(`${dir}: process group ${pid}: EPERM`);
+    } finally { spy.mockRestore(); }
+    expect(alive(pid)).toBe(true);
   });
 
   it("refuses when the group outlives the timeout", async () => {

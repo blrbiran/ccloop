@@ -18,6 +18,7 @@ import { executionFormatFailureSchema, executionSnapshotSchema, savedResultIdent
 import { decodeCodexResult, decodeCodexUsage, codexModelUsage } from "../runtime/codex/protocol.js";
 import { normalizeExecutionFinal, EXECUTION_NORMALIZER_VERSION } from "../runtime/executionNormalizer.js";
 import { codexSkillsPendingPath } from "../runtime/codex/codexSkills.js";
+import { probeProcessGroup } from "../ownership/probeProcessGroup.js";
 
 const exec=promisify(execFile);
 const git=async(cwd:string,...args:string[])=>(await exec("/usr/bin/git",["-c","core.hooksPath=/dev/null",...args],{cwd,maxBuffer:16*1024*1024,timeout:30000})).stdout.trim();
@@ -120,8 +121,7 @@ async function capture(input:ExecutionFormatCaptureInput):Promise<ArtifactRefV1>
   const registered=z.array(processSchema.omit({phase:true}).extend({phase:z.string(),registeredAt:z.string()}).strict()).parse(await json(join(source,"control","processes.json")));
   if(!registered.some(p=>p.pid===processRecord.pid&&p.pgid===processRecord.pgid&&p.startedAt===processRecord.startedAt&&p.phase==="execute")||!await missing(join(input.runDir,"codex",String(input.attempt),"verify")))throw new Error("saved-result-process-authority-invalid");
   for(const p of registered){
-    let quiet=false;try{process.kill(-p.pgid,0);}catch(e){if((e as NodeJS.ErrnoException).code==="ESRCH")quiet=true;}
-    if(!quiet)throw new Error("saved-result-process-not-settled");
+    if(probeProcessGroup(p.pgid)!=="gone")throw new Error("saved-result-process-not-settled");
   }
   const config=parseMaterializedAgentConfig(await json(join(source,"control","config.json")));
   if(config.kind!=="codex"||agentConfigHash(config)!==envelope.claim.configHash||canonicalHash(config)!==canonicalHash(input.actualConfig))throw new Error("saved-result-config-mismatch");

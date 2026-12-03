@@ -16,6 +16,7 @@ import {decodeCodexResult,decodeCodexUsage,codexModelUsage} from "../runtime/cod
 import {loopContractSchema,type LoopContract} from "../contract/schema.js";
 import {appendEvent} from "../persistence/fileStore.js";
 import {codexSkillsPendingPath} from "../runtime/codex/codexSkills.js";
+import {probeProcessGroup} from "../ownership/probeProcessGroup.js";
 
 const exec=promisify(execFile);
 const git=async(cwd:string,...args:string[])=>(await exec("/usr/bin/git",["-c","core.hooksPath=/dev/null",...args],{cwd,maxBuffer:16*1024*1024,timeout:30000})).stdout.trim();
@@ -68,7 +69,7 @@ export async function captureExhaustedCompletion(input:ExhaustedCaptureInput):Pr
     const processRecord=processSchema.parse(await json(join(call,"process.json")));
     const registered=z.array(processSchema.omit({phase:true}).extend({phase:z.string(),registeredAt:z.string()}).strict()).parse(await json(join(source,"control","processes.json")));
     if(!registered.some(p=>p.pid===processRecord.pid&&p.pgid===processRecord.pgid&&p.startedAt===processRecord.startedAt&&p.phase==="execute"))throw new Error("saved-result-process-authority-invalid");
-    for(const p of registered){let quiet=false;try{process.kill(-p.pgid,0);}catch(e){if((e as NodeJS.ErrnoException).code==="ESRCH")quiet=true;}if(!quiet)throw new Error("saved-result-process-not-settled");}
+    for(const p of registered){if(probeProcessGroup(p.pgid)!=="gone")throw new Error("saved-result-process-not-settled");}
     const final=(await read(source,join(call,"final.json"))).toString(),events=(await read(source,join(call,"events.jsonl"))).toString();
     const normalization=config.kind==="codex"?normalizeCodexExecutionFinal(final):normalizeExecutionFinal(final);
     const {tokenUsage:_execTokens,usageEvidence:_execEvidence,modelUsage:_execModels,...executionCore}=input.execution as Record<string,unknown>;
