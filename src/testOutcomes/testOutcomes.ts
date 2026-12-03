@@ -12,9 +12,10 @@
  * suite, jest "Test suite failed to run" or an unmet coverage threshold, pytest `error`s). Anything else is `ambiguous`;
  * an output with no recognized summary is `unsupported`. Nothing is guessed (Rule 5: code decides, no model).
  *
- * A fifth, counts only: node:test's spec reporter, which node 22.23.4 and 24.x print by default even into a pipe (Orca
- * session f2558b8e, 2026-12-03). Its failure list names a failing test's leaf only, not its describe path, so it gives
- * the runner's counts and never failing-test identities: a red is `ambiguous`.
+ * A fifth: node:test's spec reporter, which node 24.x prints by default even into a pipe (Orca session f2558b8e,
+ * 2026-12-03). Its `failing tests:` list gives each failure's file (`test at <file>:L:C`) and leaf name only; the describe
+ * path comes from the one tree line that prints the same leaf with the same duration. Any entry that cannot be placed that
+ * way makes the whole red `ambiguous` with no identities (#543, Orca session c9926f89).
  */
 import { createHash } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
@@ -271,15 +272,66 @@ function combine(blocks: readonly FailureIdentityParse[]): FailureIdentityParse 
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// node:test spec reporter: `ℹ tests N` and `ℹ fail N`. Counts only (see the header): identities would be guesses.
-function nodeSpecBlock(text: string): DialectParse | null {
+// node:test spec reporter: `ℹ tests N` and `ℹ fail N`, then `✖ failing tests:` with `test at <file>:L:C` and `✖ <leaf> (<duration>)`
+// per failure. The leaf's describe path is read from the tree above the summary: the one line printing exactly that leaf and
+// duration, and the `▶ <suite>` lines it is indented under. Anything else -- a second summary, a cancelled test, a leaf
+// printed twice or never, a line that breaks the indentation, a count that does not match -- names no test at all.
+const SPEC_ENTRY = /^test at (.+):\d+:\d+\s*$/;
+const SPEC_FAILURE = /^✖ (.+) \(\d+(?:\.\d+)?m?s\)$/;
+const indentOf = (line: string): number => /^ */.exec(line)![0].length;
+
+function nodeSpecIdentities(lines: readonly string[], summaryAt: number, failed: number, cwd: string): AcceptanceFailureIdentity[] | null {
+  const markers = lines.flatMap((line, index) => (/^✖ failing tests:\s*$/.test(line) && index > summaryAt ? [index] : []));
+  if (failed === 0) return [];
+  if (markers.length !== 1) return null;
+  const tree = lines.slice(0, summaryAt);
+  const identities = new Map<string, AcceptanceFailureIdentity>();
+  for (let index = markers[0]! + 1; index < lines.length; index += 1) {
+    const entry = SPEC_ENTRY.exec(lines[index]!);
+    if (entry === null) continue;
+    const header = (lines[index + 1] ?? "").trimEnd();
+    if (/\) # TODO$/.test(header)) continue; // a failing todo test is listed but is not a failure
+    const leaf = SPEC_FAILURE.exec(header)?.[1];
+    const file = repoPath(entry[1]!, cwd, true);
+    if (leaf === undefined || file === null) return null;
+    const at = tree.flatMap((line, row) => (line.slice(indentOf(line)) === header ? [row] : []));
+    if (at.length !== 1) return null;
+    const indent = indentOf(tree[at[0]!]!);
+    const previous = tree[at[0]! - 1] ?? "";
+    // A suite, or a test with subtests, closes below its children (or right under its own `▶` line): not a leaf.
+    if (indentOf(previous) > indent || previous === `${" ".repeat(indent)}▶ ${leaf}`) return null;
+    const testPath = indent === 0 && leaf === entry[1] ? [] : [leaf];
+    for (let row = at[0]! - 1, need = indent; need > 0; row -= 1) {
+      if (row < 0) return null;
+      const line = tree[row]!;
+      if (indentOf(line) >= need && line.trim() !== "") continue;
+      const suite = /^( *)▶ (.+)$/.exec(line);
+      if (suite === null || suite[1]!.length !== need - 2) return null;
+      testPath.unshift(suite[2]!);
+      need -= 2;
+    }
+    const key = testIdKey(file, testPath);
+    if (identities.has(key)) return null;
+    const body = lines.slice(index + 2).find((line) => line.trim() !== "") ?? "";
+    identities.set(key, identityOf(file, testPath, normalizeText(SPEC_ENTRY.test(body) ? "" : body, cwd)));
+  }
+  return identities.size === failed ? [...identities.values()].sort(byIdentity) : null;
+}
+
+function nodeSpecBlock(text: string, cwd: string): DialectParse | null {
   const totals = [...text.matchAll(/^ℹ tests (\d+)\s*$/gm)];
   const fails = [...text.matchAll(/^ℹ fail (\d+)\s*$/gm)];
   if (totals.length === 0 || fails.length === 0) return null;
   // Every invocation's failures (`node --test || node --test` prints two summaries): an earlier red is not hidden.
   const failed = fails.reduce((total, match) => total + Number(match[1]), 0);
-  return { identities: [], parseStatus: failed === 0 ? "complete" : "ambiguous", reportedFailures: failed,
-    blockCount: totals.length, tests: Number(totals.at(-1)![1]) };
+  const counts = { reportedFailures: failed, blockCount: totals.length, tests: Number(totals.at(-1)![1]) };
+  const cancelled = [...text.matchAll(/^ℹ cancelled (\d+)\s*$/gm)].reduce((total, match) => total + Number(match[1]), 0);
+  const lines = text.split(/\r?\n/);
+  const identities = totals.length === 1 && fails.length === 1 && cancelled === 0
+    ? nodeSpecIdentities(lines, lines.findIndex((line) => /^ℹ tests \d+\s*$/.test(line)), failed, cwd) : null;
+  return identities === null
+    ? { identities: [], parseStatus: failed === 0 ? "complete" : "ambiguous", ...counts }
+    : { identities, parseStatus: "complete", ...counts };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -382,7 +434,7 @@ export function parseTestOutcomes(output: string, cwd: string): TestOutcomeParse
     const totals = [...text.matchAll(/^# tests (\d+)$/gm)];
     parts.push({ ...tap, tests: totals.length === 0 ? null : Number(totals.at(-1)![1]) });
   }
-  const others: Array<[OutcomeDialect, DialectParse | null]> = [["node-spec", nodeSpecBlock(text)], ["vitest", vitestBlock(text, cwd)], ["jest", jestBlock(text, cwd)], ["pytest", pytestBlock(text, cwd)]];
+  const others: Array<[OutcomeDialect, DialectParse | null]> = [["node-spec", nodeSpecBlock(text, cwd)], ["vitest", vitestBlock(text, cwd)], ["jest", jestBlock(text, cwd)], ["pytest", pytestBlock(text, cwd)]];
   const found = others.filter(([, parse]) => parse !== null) as Array<[OutcomeDialect, DialectParse]>;
   for (const [dialect, parse] of found) { dialects.push(dialect); parts.push(parse); }
   if (parts.length === 0) return { identities: [], parseStatus: "unsupported", reportedFailures: null, blockCount: 0, dialects, tests: null };

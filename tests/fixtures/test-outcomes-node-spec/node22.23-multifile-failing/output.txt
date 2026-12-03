@@ -1,0 +1,144 @@
+
+> p@0.0.0 test
+> node --test
+
+▶ outer A
+  ✖ fails (0.805292ms)
+  ▶ inner
+    ✖ fails (0.893583ms)
+  ✖ inner (1.000042ms)
+  ✔ passes (0.079667ms)
+✖ outer A (2.437375ms)
+▶ outer B
+  ✖ fails (34.330083ms)
+✖ outer B (34.599084ms)
+✖ gen 1 (0.156625ms)
+✖ gen 2 (0.34975ms)
+✖ fails (0.452458ms)
+✔ slow ok (52.170291ms)
+file://<ROOT>/test/c.test.js:2
+throw new Error("load failure");
+      ^
+
+Error: load failure
+    at file://<ROOT>/test/c.test.js:2:7
+    at ModuleJob.run (node:internal/modules/esm/module_job:343:25)
+    at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:681:26)
+    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:117:5)
+
+Node.js v22.23.4
+✖ test/c.test.js (54.246041ms)
+✔ ok d (0.86875ms)
+ℹ tests 10
+ℹ suites 3
+ℹ pass 3
+ℹ fail 7
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 119.045541
+
+✖ failing tests:
+
+test at test/a.test.js:4:3
+✖ fails (0.805292ms)
+  AssertionError [ERR_ASSERTION]: 1 == 2
+      at TestContext.<anonymous> (file://<ROOT>/test/a.test.js:4:30)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1047:25)
+      at Test.start (node:internal/test_runner/test:944:17)
+      at node:internal/test_runner/test:1440:71
+      at node:internal/per_context/primordials:466:82
+      at new Promise (<anonymous>)
+      at new SafePromise (node:internal/per_context/primordials:435:3)
+      at node:internal/per_context/primordials:466:9
+      at Array.map (<anonymous>) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 2,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at test/a.test.js:5:29
+✖ fails (0.893583ms)
+  Error: inner boom
+      at TestContext.<anonymous> (file://<ROOT>/test/a.test.js:5:55)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1047:25)
+      at Test.start (node:internal/test_runner/test:944:17)
+      at node:internal/test_runner/test:1440:71
+      at node:internal/per_context/primordials:466:82
+      at new Promise (<anonymous>)
+      at new SafePromise (node:internal/per_context/primordials:435:3)
+      at node:internal/per_context/primordials:466:9
+      at Array.map (<anonymous>)
+
+test at test/a.test.js:8:29
+✖ fails (34.330083ms)
+  AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+  
+    assert.ok(false)
+  
+      at TestContext.<anonymous> (file://<ROOT>/test/a.test.js:8:105)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Promise.all (index 0)
+      at async Suite.run (node:internal/test_runner/test:1442:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at test/a.test.js:9:25
+✖ gen 1 (0.156625ms)
+  AssertionError [ERR_ASSERTION]: 1 == 3
+      at TestContext.<anonymous> (file://<ROOT>/test/a.test.js:9:57)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1047:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:744:18)
+      at Suite.postRun (node:internal/test_runner/test:1173:19)
+      at Suite.run (node:internal/test_runner/test:1457:10)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 3,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at test/a.test.js:9:25
+✖ gen 2 (0.34975ms)
+  AssertionError [ERR_ASSERTION]: 2 == 3
+      at TestContext.<anonymous> (file://<ROOT>/test/a.test.js:9:57)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1047:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:744:18)
+      at Test.postRun (node:internal/test_runner/test:1173:19)
+      at Test.run (node:internal/test_runner/test:1101:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 2,
+    expected: 3,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at test/b.test.js:2:1
+✖ fails (0.452458ms)
+  Error: b boom
+      at TestContext.<anonymous> (file://<ROOT>/test/b.test.js:2:29)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1047:25)
+      at Test.start (node:internal/test_runner/test:944:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:296:17)
+
+test at test/c.test.js:1:1
+✖ test/c.test.js (54.246041ms)
+  'test failed'

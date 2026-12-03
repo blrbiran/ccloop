@@ -1,0 +1,110 @@
+
+> p@0.0.0 test
+> node --test
+
+▶ hooked
+  ✖ h1
+  ✖ h2
+✖ hooked (0.506375ms)
+✖ name (with parens) 1ms (0.094792ms)
+✖ multi
+line (0.04925ms)
+✖ times out (20.090666ms)
+⚠ todo fails (0.07475ms) # TODO
+▶ parent
+  ✖ child (0.197166ms)
+✖ parent (0.434167ms)
+✖   spaced   (0.056584ms)
+ℹ tests 9
+ℹ suites 1
+ℹ pass 0
+ℹ fail 5
+ℹ cancelled 3
+ℹ skipped 0
+ℹ todo 1
+ℹ duration_ms 263.394084
+
+✖ failing tests:
+
+test at test/e.test.js:4:3
+✖ h1
+  'test did not finish before its parent and was cancelled'
+
+test at test/e.test.js:5:3
+✖ h2
+  'test did not finish before its parent and was cancelled'
+
+test at test/e.test.js:2:1
+✖ hooked (0.506375ms)
+  Error: before boom
+      at SuiteContext.<anonymous> (file://<ROOT>/test/e.test.js:3:24)
+      at TestHook.runInAsyncScope (node:async_hooks:227:14)
+      at TestHook.run (node:internal/test_runner/test:1402:25)
+      at TestHook.run (node:internal/test_runner/test:1757:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Suite.runHook (node:internal/test_runner/test:1289:20)
+      at Suite.run (node:internal/test_runner/test:1899:18)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3)
+
+test at test/e.test.js:7:1
+✖ name (with parens) 1ms (0.094792ms)
+  Error: p
+      at TestContext.<anonymous> (file://<ROOT>/test/e.test.js:7:46)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Suite.postRun (node:internal/test_runner/test:1542:19)
+      at Suite.run (node:internal/test_runner/test:1921:10)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3)
+
+test at test/e.test.js:8:1
+✖ multi
+line (0.04925ms)
+  Error: m
+      at TestContext.<anonymous> (file://<ROOT>/test/e.test.js:8:35)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+
+test at test/e.test.js:9:1
+✖ times out (20.090666ms)
+  'test timed out after 20ms'
+
+test at test/e.test.js:10:1
+⚠ todo fails (0.07475ms) # TODO
+  Error: t
+      at TestContext.<anonymous> (file://<ROOT>/test/e.test.js:10:50)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+
+test at test/e.test.js:11:39
+✖ child (0.197166ms)
+  Error: c
+      at TestContext.<anonymous> (file://<ROOT>/test/e.test.js:11:67)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.start (node:internal/test_runner/test:1262:17)
+      at TestContext.test (node:internal/test_runner/test:400:20)
+      at TestContext.<anonymous> (file://<ROOT>/test/e.test.js:11:39)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+
+test at test/e.test.js:12:1
+✖   spaced   (0.056584ms)
+  Error: s
+      at TestContext.<anonymous> (file://<ROOT>/test/e.test.js:12:34)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7)

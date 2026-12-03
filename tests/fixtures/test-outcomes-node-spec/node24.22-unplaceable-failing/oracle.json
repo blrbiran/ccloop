@@ -1,0 +1,69 @@
+{
+  "runner": "node",
+  "runnerVersion": "24.22.3",
+  "command": "node --test",
+  "reporter": "spec (node's default when stdout is not a TTY on this version)",
+  "capturedWith": "npm test -- --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=<file>; the npm header's extra arguments are cut so it reads `node --test`",
+  "source": "junit machine report of the same run, by a script that walks testsuite/testcase (failing = testcases with a <failure>)",
+  "exit": 1,
+  "tests": 9,
+  "failed": 5,
+  "cancelled": 3,
+  "failing": [
+    {
+      "file": "test/e.test.js",
+      "testPath": [
+        "hooked",
+        "h1"
+      ]
+    },
+    {
+      "file": "test/e.test.js",
+      "testPath": [
+        "hooked",
+        "h2"
+      ]
+    },
+    {
+      "file": "test/e.test.js",
+      "testPath": [
+        "name (with parens) 1ms"
+      ]
+    },
+    {
+      "file": "test/e.test.js",
+      "testPath": [
+        "multi\nline"
+      ]
+    },
+    {
+      "file": "test/e.test.js",
+      "testPath": [
+        "times out"
+      ]
+    },
+    {
+      "file": "test/e.test.js",
+      "testPath": [
+        "todo fails"
+      ]
+    },
+    {
+      "file": "test/e.test.js",
+      "testPath": [
+        "parent",
+        "child"
+      ]
+    },
+    {
+      "file": "test/e.test.js",
+      "testPath": [
+        "  spaced  "
+      ]
+    }
+  ],
+  "files": [
+    "package.json",
+    "test/e.test.js"
+  ]
+}

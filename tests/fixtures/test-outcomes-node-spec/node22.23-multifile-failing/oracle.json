@@ -1,0 +1,67 @@
+{
+  "runner": "node",
+  "runnerVersion": "22.23.4",
+  "command": "node --test",
+  "reporter": "spec (node's default when stdout is not a TTY on this version)",
+  "capturedWith": "npm test -- --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=<file>; the npm header's extra arguments are cut so it reads `node --test`",
+  "source": "junit machine report of the same run, by a script that walks testsuite/testcase (failing = testcases with a <failure>)",
+  "exit": 1,
+  "tests": 10,
+  "failed": 7,
+  "cancelled": 0,
+  "failing": [
+    {
+      "file": null,
+      "testPath": [
+        "outer A",
+        "fails"
+      ]
+    },
+    {
+      "file": null,
+      "testPath": [
+        "outer A",
+        "inner",
+        "fails"
+      ]
+    },
+    {
+      "file": null,
+      "testPath": [
+        "outer B",
+        "fails"
+      ]
+    },
+    {
+      "file": null,
+      "testPath": [
+        "gen 1"
+      ]
+    },
+    {
+      "file": null,
+      "testPath": [
+        "gen 2"
+      ]
+    },
+    {
+      "file": null,
+      "testPath": [
+        "fails"
+      ]
+    },
+    {
+      "file": null,
+      "testPath": [
+        "test/c.test.js"
+      ]
+    }
+  ],
+  "files": [
+    "package.json",
+    "test/a.test.js",
+    "test/b.test.js",
+    "test/c.test.js",
+    "test/d.test.js"
+  ]
+}

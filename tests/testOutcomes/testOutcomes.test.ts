@@ -99,10 +99,16 @@ describe("a parse never claims more than the runner reported", () => {
  * [null]`, base count `unavailable`), and #387's shortfall rule could never fire. These fixtures are real runs; each oracle
  * was counted from the same run's junit report by a script, not by this parser.
  */
-describe("node:test's spec reporter: the runner's own counts, never failing-test identities", () => {
+describe("node:test's spec reporter: the runner's own counts, and the failing tests it can place", () => {
   const SPEC = join(import.meta.dirname, "..", "fixtures", "test-outcomes-node-spec");
   const specNames = readdirSync(SPEC).sort();
-  interface SpecOracle { tests: number; failed: number; exit: number; files: string[] }
+  interface SpecOracle {
+    tests: number; failed: number; exit: number; files: string[]; cancelled?: number;
+    /** Older captures: the failing leaves only (their junit report was not kept). */
+    failingNames?: string[];
+    /** From the same run's junit report: file (null where node's junit gives none) and describe path to the leaf. */
+    failing?: Array<{ file: string | null; testPath: string[] }>;
+  }
   function loadSpec(name: string): { output: string; oracle: SpecOracle; cwd: string } {
     const oracle = JSON.parse(readFileSync(join(SPEC, name, "oracle.json"), "utf8")) as SpecOracle;
     const cwd = mkdtempSync(join(tmpdir(), "ccloop-outcomes-"));
@@ -117,16 +123,29 @@ describe("node:test's spec reporter: the runner's own counts, never failing-test
   });
 
   for (const name of specNames) {
-    it(`${name}: the count is the runner's own, and a red names no tests it cannot place`, () => {
+    it(`${name}: the count is the runner's own, and a red names exactly the tests the same run's junit report failed`, () => {
+      // Ruling: human approved rewriting the criteria this batch needs (Orca session c9926f89, 2026-12-03, implementer
+      // brief: "rewrite any test criteria that need it"). Rewritten whole, not loosened: it used to require NO identities
+      // from a red spec run; #543 showed that left every red in a group that touched a test file unjudgeable
+      // (`intermittent-unidentified-touched`), so it now requires the exact identities, and none where the run cancelled tests.
       const { output, oracle, cwd } = loadSpec(name);
       const parse = parseTestOutcomes(output, cwd);
       expect(parse.dialects).toEqual(["node-spec"]);
       expect(parse.tests).toBe(oracle.tests);
       expect(parse.reportedFailures).toBe(oracle.failed);
-      // The spec reporter's failure list names only the leaf test, not its describe path: identities would be guesses,
-      // so a red is `ambiguous` (unreadable to every consumer) and only a run with no failure is `complete`.
-      expect(parse.identities).toEqual([]);
-      expect(parse.parseStatus).toBe(oracle.failed === 0 ? "complete" : "ambiguous");
+      if (oracle.failed === 0) { expect(parse).toMatchObject({ parseStatus: "complete", identities: [] }); return; }
+      if ((oracle.cancelled ?? 0) > 0) { expect(parse).toMatchObject({ parseStatus: "ambiguous", identities: [] }); return; }
+      expect(parse.parseStatus).toBe("complete");
+      for (const identity of parse.identities) { expect(oracle.files).toContain(identity.file); expect(isTestPath(identity.file)).toBe(true); }
+      if (oracle.failing === undefined) {
+        expect(parse.identities.map((identity) => identity.testPath.at(-1)).sort()).toEqual([...oracle.failingNames!].sort());
+        return;
+      }
+      // junit names a file that failed to load by its path; the identity shape (as TAP's) is that file with an empty path.
+      const expected = oracle.failing.map(({ file, testPath }) => JSON.stringify([file, testPath.length === 1 && oracle.files.includes(testPath[0]!) ? [] : testPath])).sort();
+      const withFiles = oracle.failing.every((failing) => failing.file !== null);
+      const seen = parse.identities.map((identity) => JSON.stringify([withFiles ? identity.file : null, identity.testPath])).sort();
+      expect(seen).toEqual(expected);
     });
   }
 
@@ -149,6 +168,84 @@ describe("node:test's spec reporter: the runner's own counts, never failing-test
     expect(parse.parseStatus).toBe("ambiguous");
     // As TAP keeps the last `# tests N`: the count of the run that printed last.
     expect(parse.tests).toBe(green.oracle.tests);
+  });
+
+  describe("a failure it cannot place names no test at all (an unplaceable red is `ambiguous`, never a guess)", () => {
+    const NAME = "node24.22-multifile-failing";
+    // Derived from the captured run, one edit each. The edit is checked to have changed the output, and the unedited
+    // output is complete (the per-fixture test), so it is the edit that turns the parse ambiguous.
+    const edits: Record<string, (output: string) => string> = {
+      "a failing entry removed": (output) => output.replace(/^test at test\/b\.test\.js:2:1\n✖ fails \([^)]*\)\n/m, ""),
+      "a spurious failing entry added": (output) => output.replace(/^(test at test\/b\.test\.js:2:1\n)(✖ fails \([^)]*\)\n)/m, "$1$2\ntest at test/d.test.js:2:1\n✖ ok d (0.370375ms)\n"),
+      "the leaf printed twice in the tree": (output) => output.replace(/^(✖ fails \([^)]*\))$/m, "$1\n$1"),
+      "the leaf missing from the tree": (output) => output.replace(/^(✖ fails \([^)]*\))$/m, "✖ renamed"),
+      "a line at column 0 inside a suite": (output) => output.replace(/^(▶ outer B)$/m, "$1\nconsole output"),
+      "a suite named where a test was": (output) => output.replace(/^(test at test\/b\.test\.js:2:1\n)✖ fails \([^)]*\)$/m, (_line, at: string) => `${at}${/^✖ outer B \([^)]*\)$/m.exec(output)![0]}`),
+      "a failure entry with no duration": (output) => output.replace(/^(test at test\/b\.test\.js:2:1\n✖ fails) \([^)]*\)$/m, "$1"),
+      "a cancelled test": (output) => output.replace(/^ℹ cancelled 0$/m, "ℹ cancelled 1"),
+    };
+    for (const [label, edit] of Object.entries(edits)) {
+      it(label, () => {
+        const { output, cwd } = loadSpec(NAME);
+        const edited = edit(output);
+        expect(edited).not.toBe(output);
+        expect(parseTestOutcomes(edited, cwd)).toMatchObject({ parseStatus: "ambiguous", identities: [] });
+      });
+    }
+    it("a failing file that is not in the tree", () => {
+      const { output, oracle, cwd } = loadSpec(NAME);
+      rmSync(join(cwd, "test/b.test.js"));
+      expect(oracle.files).toContain("test/b.test.js");
+      expect(parseTestOutcomes(output, cwd)).toMatchObject({ parseStatus: "ambiguous", identities: [] });
+    });
+    it("a captured run whose failure list cannot be matched to its counts, with no cancellation to blame", () => {
+      // The real run cancelled 3 tests; with that count hidden, a multi-line test name, cancelled entries printed with no
+      // duration, a failed suite listed (and not counted) and a parent test counted (and not listed) are still each refused.
+      const { output, cwd } = loadSpec("node24.22-unplaceable-failing");
+      const edited = output.replace(/^ℹ cancelled 3$/m, "ℹ cancelled 0");
+      expect(edited).not.toBe(output);
+      expect(parseTestOutcomes(edited, cwd)).toMatchObject({ parseStatus: "ambiguous", identities: [] });
+    });
+    it("two summaries in one output name no tests, even when only one of the runs was red", () => {
+      const red = loadSpec(NAME);
+      const green = loadSpec(specNames.find((name) => name.endsWith("-passing"))!);
+      expect(parseTestOutcomes(`${red.output}\n${green.output}`, red.cwd)).toMatchObject({ parseStatus: "ambiguous", identities: [] });
+    });
+    it("a suite line missing above a nested test (its path would be cut short)", () => {
+      const { output, cwd } = loadSpec(NAME);
+      const edited = output.replace(/^ {2}▶ inner\n/m, "");
+      expect(edited).not.toBe(output);
+      expect(parseTestOutcomes(edited, cwd)).toMatchObject({ parseStatus: "ambiguous", identities: [] });
+    });
+  });
+
+  it("a failing todo test is listed but is not a failure (node 22.23 prints it with ✖)", () => {
+    const { output, cwd } = loadSpec("node24.22-multifile-failing");
+    const before = parseTestOutcomes(output, cwd);
+    // The two lines as node 22.23.4 printed them for a failing todo test (fixture node24.22-unplaceable-failing's source run
+    // on 22.23.4 with --test-reporter=spec, Orca session c9926f89; 24.x prints ⚠ there instead).
+    const edited = output.replace(/^(✔ ok d \([^)]*\))$/m, "$1\n✖ todo fails (0.079792ms) # TODO")
+      .replace(/^(✖ failing tests:\n)/m, "$1\ntest at test/d.test.js:3:1\n✖ todo fails (0.079792ms) # TODO\n  Error: t\n");
+    expect(edited).not.toBe(output);
+    expect(parseTestOutcomes(edited, cwd)).toMatchObject({ parseStatus: "complete", identities: before.identities });
+  });
+
+  it("#543: a flaky red in a group that touched another test file is judged by its own file, not refused as unidentified", () => {
+    const { output, cwd } = loadSpec("node24.22-multifile-failing");
+    const red: Observation = { exit: "1", timedOut: false, parse: parseTestOutcomes(output, cwd) };
+    const green: Observation = { exit: "0", timedOut: false, parse: parseTestOutcomes("ℹ tests 10\nℹ fail 0\n", cwd) };
+    // The group changed source and a test file none of the red tests lives in: an intermittent red it does not own.
+    expect(judgeObservations([red, green], ["src/x.js", "test/d.test.js"])).toMatchObject({ verdict: "pass", classification: "intermittent" });
+    // The group changed the file a red test lives in: that test is the group's.
+    expect(judgeObservations([red, green], ["test/b.test.js"])).toMatchObject({ verdict: "fail", classification: "intermittent-introduced" });
+  });
+
+  it("two tests with the same leaf in different suites stay two tests (a base failure does not stand in for a new one)", () => {
+    const { output, cwd } = loadSpec("node24.22-multifile-failing");
+    const paths = parseTestOutcomes(output, cwd).identities.filter((identity) => identity.testPath.at(-1) === "fails")
+      .map((identity) => testIdKey(identity.file, identity.testPath));
+    expect(paths).toHaveLength(4);
+    expect(new Set(paths).size).toBe(4);
   });
 });
 
