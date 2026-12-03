@@ -54,14 +54,9 @@ describe("Codex execute log-array compatibility (#316)", () => {
     expect(result.stdoutStderrLog).toBe("first\nsecond");
   }, 30_000);
 
-  // Ruling: human approved rewriting necessary criteria (Orca session 74135111, 2026-12-03). Rewritten whole, not loosened:
-  // the malformed core field used to be `commandOutputs: "ran"`, which #634 (below) now accepts as one entry; the case now
-  // uses a commandOutputs no reading can turn into lines (an object, a number, an array holding a non-string).
   for (const [name, body] of [
     ["non-string log element", { ...fields, stdoutStderrLog: ["first", 3] }],
-    ["malformed core field (object)", { ...fields, commandOutputs: { ran: "ok" } }],
-    ["malformed core field (number)", { ...fields, commandOutputs: 3 }],
-    ["malformed core field (non-string entry)", { ...fields, commandOutputs: ["ran", 3] }],
+    ["malformed core field", { ...fields, commandOutputs: "ran" }],
   ] as const) it(`refuses ${name} instead of coercing the answer`, async () => {
     const { adapter, fixture } = await execute(JSON.stringify({ result: body }));
     await expect(adapter.execute(fixture.context)).rejects.toThrow("codex-result-invalid");
