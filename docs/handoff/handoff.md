@@ -42,11 +42,19 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 
 ## 当前状态
 
-> **Orca 会话 `5d3d0c09`（2026-11-25）：本仓 main 已由 agent 推（人本轮授权「repin 需要时可 push ccloop」），Orca 随后 repin 到这笔 main 尖。** 远端一律 `/usr/bin/git ls-remote` 现测。
->
-> **Orca 会话 `c9926f89`（2026-12-03 上午）：本仓 main 已由 agent 推，Orca pin 现为 `c79d3f0`（主题行见「最新」）。** Orca 侧须知：①Orca 的真 ccloop E2E 用 `ORCA_CCLOOP_BIN` 时必须给 **pin 检出构建的 realpath**（`/tmp/...` 软链会被拒为 `control-binary-invalid`），重建法：`git clone --local` 本仓、checkout pin、node 22 下 `npm ci && npm run build`；②Orca 读 `ccloop/test-outcomes`，本轮起 node:test spec 红跑也给失败身份，Orca 的验收与 flaky 判定按文件归属，无需改代码。（本条就地替换上一条 Orca 会话说明，不追加。）
+> **Orca 会话 `74135111`（2026-12-03 晚）：** 本仓发布的是 `fix(control): collect judges the worker's liveness before it reads the run … (#273)`，作为 Orca repin 的锚点，不是 handoff 提交。远端 `/usr/bin/git ls-remote` 现测；Orca 合入／面板安装状态见其 handoff §3.最新。历史 `5d3d0c09`、`c9926f89` 的推送与旧 pin 可从本文历史取回。Orca 真 ccloop E2E 的 `ORCA_CCLOOP_BIN` 用 **pin 检出构建的 realpath**（`/tmp` 软链会被拒）；重建：本仓 `git clone --local`、checkout pin、Node 22 下 `npm ci && npm run build`。Orca 从 `ccloop/test-outcomes` 读取失败身份，node:test spec 已覆盖。
 
-### 最新（2026-12-03 上午，Orca 会话 `c9926f89`）—— node:test 的 spec 输出给出失败身份（#543）；没跑完的 codex 调用都留用量下界（#520）；存活探针遇 EPERM 用 ps 核实；已推，Orca 已两次 repin（现 pin `c79d3f0`，主题行 `chore(deps): repin ccloop to c79d3f0 (…)`）
+### 最新（2026-12-03 晚，Orca 会话 `74135111`）—— #273 存活探针先于状态读；#634 待逐条点名
+
+- **#273 已合入并为 repin 推送。** `collectExecution` 先判 worker 存活，再取 candidate／seal／stop proof，避免把正常结束的 worker 配上旧快照误报 lost。注入探针处完成 worker，在 clone 恢复原读序时 `workerLost` 实测红，新顺序绿。验证提交为该修复提交：`npm test -- --base main -- --minWorkers=1 --maxWorkers=2` 24 文件、154 过／1 红（`phasesCompleted` 的 5 秒超时，未改 main 的定向对照同样超时）；同命令加 `--testTimeout=15000` 为 24 文件、155 全过，**调整超时的门，不是默认门**。Build/typecheck 通过。原始日志 `/tmp/ccloop-liveness-74135111.i7q51o/npm-test.log`。
+- **#634 不合入**：保留 `fix/634-collect-liveness-runner-parsers` 的实现与新判据，旧判据未改。Rule 15 要求人逐条点名以下四项；本轮只有「批准改写所有必要的判据」，不代人宣布：
+  1. `tests/runtime/codex/logArrayCompatibility.test.ts` — `refuses malformed core field instead of coercing the answer`：以对象代替字符串，仍拒畸形字段。
+  2. `tests/runtime/executionFormatFields.test.ts` 的 Codex 组 — `commandOutputs a string`：以数字触发，核对 `received number`。
+  3. 同 Codex 组 — `a final that is not one JSON object keeps today's text and writes no issues file`：装饰过的 JSON 以对象作畸形字段，保持原诊断。
+  4. 同 Codex 组 — `reaches Orca through the run's stopReason and failure cause detail (runLoop over the codex adapter)`：以对象触发，保留完整 stopReason/cause 校验。Claude/OMP 判据不动。
+- **Go/Cargo #543 不合入**：`fix/collect-liveness-runner-parsers` 仅供证据。Go 文本无法认证 runner 的 `FAIL` 行或证明模块根；Cargo 不能凭同名源文件猜 Rust 模块，块计数矛盾时也不能给出完整总数。下一版先设计并独立评审可验证的来源，不明就不给身份；本轮不 repin 它们。
+
+### 上一轮（2026-12-03 上午，Orca 会话 `c9926f89`）—— node:test spec 失败身份（#543）、未完成 codex 调用用量下界（#520）、EPERM 复核；该轮发布锚点 `c79d3f0`
 
 - **人的授权**：开头 `allow-push`；「需要 repin 时可 push ccloop」「批准改写所有必要的判据」。本轮的 ccloop 推送在这条授权下做。
 - `fix(test-outcomes): node:test's spec reporter names the failing tests it can place (#543)` ＋ `test(test-outcomes): a spec suite line at the wrong depth, or one path listed twice, names no test`：spec 失败清单里每个 `test at <file>:L:C` 给出文件（必须在树里出现），下一行 `✖ <leaf> (<duration>)` 给测试名，describe 路径取树里唯一印出同叶子同时长的那一行及其上层 `▶` 行；身份形状与 TAP 相同，加载失败的文件给空路径。任何对不上的情况（多个 summary、cancelled、叶子印两次或没印、缩进坏、缺时长、文件不在树里、条数≠`ℹ fail`）一律 `ambiguous` 且**不给任何身份**。fixtures 新增三份真实捕获（24.22.3 与 22.23.4 多文件、24.22.3 带 hook／cancelled／多行名），oracle 由同一次运行的 junit 报告计出。变异 13 条全红。
