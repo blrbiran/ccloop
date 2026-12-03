@@ -14,10 +14,13 @@ const accepts:PhaseAcceptor = Object.assign((value:unknown)=>executionSchema.saf
   keys:["result","changedFiles","diffPatch","commandOutputs","stdoutStderrLog","completionStatus","failureType","failureMessage"], opaqueTaskResult:true,
 });
 // #316: only the Codex execute boundary accepts a log as lines; all persisted results and other adapters remain string-only.
+// #634, the mirror slip: a commandOutputs given as one string is one entry (a command and its output), never split on lines.
 const codexBody=(value:unknown):unknown=>{
   const body=unwrap(value);
-  if(!record(body)||!Array.isArray(body.stdoutStderrLog)||!body.stdoutStderrLog.every((line:unknown)=>typeof line==="string"))return body;
-  return {...body,stdoutStderrLog:body.stdoutStderrLog.join("\n")};
+  if(!record(body))return body;
+  const log=Array.isArray(body.stdoutStderrLog)&&body.stdoutStderrLog.every((line:unknown)=>typeof line==="string")?{stdoutStderrLog:body.stdoutStderrLog.join("\n")}:{};
+  const outputs=typeof body.commandOutputs==="string"?{commandOutputs:[body.commandOutputs]}:{};
+  return {...body,...log,...outputs};
 };
 const codexAccepts:PhaseAcceptor=Object.assign((value:unknown)=>executionSchema.safeParse(codexBody(value)).success,
   {keys:accepts.keys,opaqueTaskResult:true});
