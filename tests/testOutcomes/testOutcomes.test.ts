@@ -128,6 +128,7 @@ describe("node:test's spec reporter: the runner's own counts, and the failing te
       // brief: "rewrite any test criteria that need it"). Rewritten whole, not loosened: it used to require NO identities
       // from a red spec run; #543 showed that left every red in a group that touched a test file unjudgeable
       // (`intermittent-unidentified-touched`), so it now requires the exact identities, and none where the run cancelled tests.
+      // Named by the human under Rule 15 (Orca session 74135111, 2026-12-03: "testOutcomes.test.ts 一条 => 同意").
       const { output, oracle, cwd } = loadSpec(name);
       const parse = parseTestOutcomes(output, cwd);
       expect(parse.dialects).toEqual(["node-spec"]);

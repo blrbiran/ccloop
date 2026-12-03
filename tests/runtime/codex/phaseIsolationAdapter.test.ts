@@ -54,6 +54,7 @@ it("does not create a rollout floor for a live-observation abort", async () => {
   // "rewrite any test criteria that need it"). Rewritten whole, same expectation: the abort now carries the reason runLoop's
   // live-token stop gives it (LIVE_TOKEN_STOP_REASON) -- the stop whose observed total runLoop books -- where it used to be
   // a bare abort(), which is what runLoop's per-attempt timeout sends and which now keeps a floor (#520 residual, above).
+  // Named by the human under Rule 15 (Orca session 74135111, 2026-12-03: "phaseIsolationAdapter.test.ts 两条 … => 同意").
   const w = await world({ mcp: [] }, "rollout-usage");
   const config = parseCodexConfig({ ...w.config, idleTimeoutMs: null });
   const adapter = new CodexAdapter(config, { CODEX_HOME: w.source }, undefined, { installation: w.installation });
@@ -89,6 +90,7 @@ it("keeps the prior stdout floor when a live-token stop races a watchdog stall",
   // Ruling: as "does not create a rollout floor for a live-observation abort" above (Orca session c9926f89). Rewritten whole,
   // same expectation (the stdout floor, 15): the racing abort is now the live-token stop, whose observed total runLoop books;
   // a bare abort racing a stall now keeps the rollout floor (the next test).
+  // Named by the human under Rule 15 (Orca session 74135111, 2026-12-03: "phaseIsolationAdapter.test.ts 两条 … => 同意").
   expect(await stallRacedBy(LIVE_TOKEN_STOP_REASON)).toEqual({ tokens: 15 });
 }, 30_000);
 
