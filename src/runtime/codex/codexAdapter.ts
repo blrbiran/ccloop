@@ -3,6 +3,7 @@ import { access, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { readAgentCatalog } from "../../agents/agentCatalog.js";
 import type { InstallationV1 } from "../../agents/types.js";
+import { LIVE_TOKEN_STOP_REASON } from "../../budget/tokenPolicy.js";
 import { buildExecutorPrompt, buildPlannerPrompt, buildVerifierPrompt } from "../claude/prompts.js";
 import type { AttemptContext, RuntimeAdapter, SingleCallRequest, SingleCallResult } from "../types.js";
 import { addressableMcpServer, CodexConfigFileMissing, codexConfigFileArgs, codexSingleCallArgs, codexSingleCallHome, effectiveCodexHome } from "./codexSingleCall.js";
@@ -161,10 +162,15 @@ export class CodexAdapter implements RuntimeAdapter {
 
   /** One call's outcome as the phase's result, or the error it fails with (unchanged from before the shared loop). */
   private async decodePhase<P extends CodexPhase>(phase: P, outcome: PhaseOutcome, context: AttemptContext): Promise<PhaseResults[P]> {
-    const rolloutStall = outcome.reason === "stalled" && !context.abortSignal?.aborted;
-    const lowerBound = rolloutStall ? Math.max(0, (outcome.liveUsageTokens ?? 0) - (outcome.observedTokens ?? 0))
+    // Orca #520 residual (session c9926f89): the rollout floor (the live watermark less what stdout reported) is kept by every
+    // call that ended without completing, unless runLoop stopped it for its live usage -- that stop's observed total is
+    // booked by runLoop (budgetStopTokens), as omp's floor rule says. A call with no live observation keeps its prior floor:
+    // none for a watchdog stall nobody aborted, the stdout turn usage otherwise.
+    const liveTokenStop = context.abortSignal?.aborted === true && context.abortSignal.reason === LIVE_TOKEN_STOP_REASON;
+    const rolloutFloor = outcome.reason !== "completed" && !liveTokenStop
+      && (outcome.liveUsageTokens !== undefined || (outcome.reason === "stalled" && !context.abortSignal?.aborted));
+    const lowerBound = rolloutFloor ? Math.max(0, (outcome.liveUsageTokens ?? 0) - (outcome.observedTokens ?? 0))
       : outcome.reason === "completed" ? null : outcome.stream.turnUsage.value();
-    // The new rollout difference is watchdog-stall-only while no controller-owned abort has won the race; other terminal reasons keep their prior stdout floor behavior.
     if (lowerBound !== null && lowerBound > 0) await writeFile(join(outcome.evidenceDir, "usage-lower-bound.json"), JSON.stringify({ tokens: lowerBound }), { mode: 0o600 }).catch(() => undefined);
     if (outcome.cleanupError !== undefined) throw Object.assign(new Error(outcome.cleanupError), { observedTokens: outcome.observedTokens });
     const rateLimited = outcome.reason === "exit-error" || outcome.reason === "io-error" ? outcome.stream.rateLimit.value() : null;

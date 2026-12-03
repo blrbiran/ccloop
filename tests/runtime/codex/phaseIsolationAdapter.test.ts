@@ -8,6 +8,7 @@ import { codexDescriptor } from "../../../src/agents/codex.js";
 import type { InstallationV1, MaterializedAgentConfigV1 } from "../../../src/agents/types.js";
 import { createStopRequestSignal, runLoop } from "../../../src/controller/runLoop.js";
 import { observedUsageLowerBound } from "../../../src/control/usageLowerBound.js";
+import { LIVE_TOKEN_STOP_REASON } from "../../../src/budget/tokenPolicy.js";
 import { CodexAdapter } from "../../../src/runtime/codex/codexAdapter.js";
 import { parseCodexConfig } from "../../../src/runtime/codex/protocol.js";
 import { observedTokensOf } from "../../../src/runtime/types.js";
@@ -49,12 +50,16 @@ it("writes a live rollout watermark for a stalled call without changing stdout r
 }, 30_000);
 
 it("does not create a rollout floor for a live-observation abort", async () => {
+  // Ruling: human approved rewriting the criteria this batch needs (Orca session c9926f89, 2026-12-03, implementer brief:
+  // "rewrite any test criteria that need it"). Rewritten whole, same expectation: the abort now carries the reason runLoop's
+  // live-token stop gives it (LIVE_TOKEN_STOP_REASON) -- the stop whose observed total runLoop books -- where it used to be
+  // a bare abort(), which is what runLoop's per-attempt timeout sends and which now keeps a floor (#520 residual, above).
   const w = await world({ mcp: [] }, "rollout-usage");
   const config = parseCodexConfig({ ...w.config, idleTimeoutMs: null });
   const adapter = new CodexAdapter(config, { CODEX_HOME: w.source }, undefined, { installation: w.installation });
   const controller = new AbortController();
   const error = await failure(adapter.plan({ ...w.context, abortSignal: controller.signal,
-    onObservedUsage: tokens => { if (tokens >= 125) controller.abort(); } })) as Error;
+    onObservedUsage: tokens => { if (tokens >= 125) controller.abort(LIVE_TOKEN_STOP_REASON); } })) as Error;
   expect(error.message).toContain("codex-aborted:");
   const calls = await readdir(join(w.runDir, "codex", "1", "plan"));
   const dir = join(w.runDir, "codex", "1", "plan", calls.find(name => name.startsWith("call-"))!);
@@ -62,20 +67,75 @@ it("does not create a rollout floor for a live-observation abort", async () => {
   expect(existsSync(join(dir, "usage-lower-bound.json"))).toBe(false);
 }, 30_000);
 
-it("keeps the prior stdout floor when an external abort races a watchdog stall", async () => {
+async function stallRacedBy(reason: string | undefined) {
   const w = await world({ mcp: [] }, "rollout-usage-retry");
   const config = parseCodexConfig({ ...w.config, idleTimeoutMs: 100, killGraceMs: 1_000 });
   const adapter = new CodexAdapter(config, { CODEX_HOME: w.source }, undefined, { installation: w.installation, rateLimitDelaysMs: [] });
   const controller = new AbortController();
   const pending = failure(adapter.plan({ ...w.context, abortSignal: controller.signal }));
   await expect.poll(() => { try { return readFileSync(`${w.marker}.term`, "utf8"); } catch { return ""; } }, { timeout: 10_000 }).toContain("TERM");
-  controller.abort();
+  controller.abort(reason);
   const error = await pending as Error;
   expect(error.message).toContain("codex-stalled:");
   const calls = await readdir(join(w.runDir, "codex", "1", "plan"));
   const dir = join(w.runDir, "codex", "1", "plan", calls.find(name => name.startsWith("call-"))!);
   expect(JSON.parse(readFileSync(join(dir, "outcome.json"), "utf8")).reason).toBe("stalled");
-  expect(JSON.parse(readFileSync(join(dir, "usage-lower-bound.json"), "utf8"))).toEqual({ tokens: 15 });
+  return JSON.parse(readFileSync(join(dir, "usage-lower-bound.json"), "utf8")) as unknown;
+}
+
+it("keeps the prior stdout floor when a live-token stop races a watchdog stall", async () => {
+  // Ruling: as "does not create a rollout floor for a live-observation abort" above (Orca session c9926f89). Rewritten whole,
+  // same expectation (the stdout floor, 15): the racing abort is now the live-token stop, whose observed total runLoop books;
+  // a bare abort racing a stall now keeps the rollout floor (the next test).
+  expect(await stallRacedBy(LIVE_TOKEN_STOP_REASON)).toEqual({ tokens: 15 });
+}, 30_000);
+
+it("#520: keeps the rollout floor when an abort that is not a live-token stop races a watchdog stall", async () => {
+  // rollout 125 less the 15 stdout reported (booked): nobody else saw the other 110.
+  expect(await stallRacedBy(undefined)).toEqual({ tokens: 110 });
+}, 30_000);
+
+// Orca #520 residual (Orca session c9926f89, 2026-12-03): the rollout floor was written only for a watchdog stall. A call
+// stopped by its own timeout, or by an abort that is not a live-token stop (runLoop's per-attempt timeout aborts with no
+// reason), ended with no turn.completed, so stdout showed nothing, no floor was written and the live usage was lost: only a
+// live-token stop's observed total is booked by runLoop (budgetStopTokens), so only that stop may leave no rollout floor.
+it("#520: writes the live rollout floor for a call its own timeout stopped before any turn.completed", async () => {
+  const w = await world({ mcp: [] }, "rollout-usage");
+  const config = parseCodexConfig({ ...w.config, idleTimeoutMs: null, timeoutMs: 1_500 });
+  const adapter = new CodexAdapter(config, { CODEX_HOME: w.source }, undefined, { installation: { ...w.installation, timeoutMs: 1_500 }, rateLimitDelaysMs: [] });
+  const error = await failure(adapter.plan(w.context)) as Error & { observedTokens?: number | null };
+  const calls = await readdir(join(w.runDir, "codex", "1", "plan"));
+  const dir = join(w.runDir, "codex", "1", "plan", calls.find(name => name.startsWith("call-"))!);
+  expect(JSON.parse(readFileSync(join(dir, "outcome.json"), "utf8")).reason, "precondition: the call's own timeout stopped it").toBe("timeout");
+  expect(error.observedTokens).toBeNull();
+  expect(JSON.parse(readFileSync(join(dir, "usage-lower-bound.json"), "utf8"))).toEqual({ tokens: 125 });
+  expect(await observedUsageLowerBound(w.dir)).toBe(125);
+}, 30_000);
+
+it("#520: writes the live rollout floor for a call an abort that is not a live-token stop ended", async () => {
+  const w = await world({ mcp: [] }, "rollout-usage");
+  const config = parseCodexConfig({ ...w.config, idleTimeoutMs: null });
+  const adapter = new CodexAdapter(config, { CODEX_HOME: w.source }, undefined, { installation: w.installation });
+  const controller = new AbortController();
+  // As runPhaseWithTimeout's timeout does: abort() with no reason, after the call's live usage was seen.
+  const error = await failure(adapter.plan({ ...w.context, abortSignal: controller.signal,
+    onObservedUsage: tokens => { if (tokens >= 125) setTimeout(() => controller.abort(), 50); } })) as Error;
+  expect(error.message).toContain("codex-aborted:");
+  const calls = await readdir(join(w.runDir, "codex", "1", "plan"));
+  const dir = join(w.runDir, "codex", "1", "plan", calls.find(name => name.startsWith("call-"))!);
+  expect(JSON.parse(readFileSync(join(dir, "usage-lower-bound.json"), "utf8"))).toEqual({ tokens: 125 });
+}, 30_000);
+
+it("#520 end to end: runLoop's per-attempt timeout leaves the codex call's live usage as the run's floor", async () => {
+  const w = await world({ mcp: [] }, "rollout-usage");
+  const config = parseCodexConfig({ ...w.config, idleTimeoutMs: null });
+  const adapter = new CodexAdapter(config, { CODEX_HOME: w.source }, undefined, { installation: w.installation, rateLimitDelaysMs: [] });
+  const contract = { ...w.contract, executionPolicy: { ...w.contract.executionPolicy, perAttemptTimeoutMs: 2_000, maxAttempts: 1 } };
+  await runLoop(contract, w.runDir, adapter);
+  const calls = await readdir(join(w.runDir, "codex", "1", "plan"));
+  const dir = join(w.runDir, "codex", "1", "plan", calls.find(name => name.startsWith("call-"))!);
+  expect(JSON.parse(readFileSync(join(dir, "outcome.json"), "utf8")).reason, "precondition: runLoop's timeout aborted the call").toBe("aborted");
+  expect(await observedUsageLowerBound(w.dir)).toBe(125);
 }, 30_000);
 
 it("keeps only the unbooked difference when a live-watermark stall succeeds on retry", async () => {
