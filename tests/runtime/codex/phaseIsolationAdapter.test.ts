@@ -69,7 +69,9 @@ it("does not create a rollout floor for a live-observation abort", async () => {
 
 async function stallRacedBy(reason: string | undefined) {
   const w = await world({ mcp: [] }, "rollout-usage-retry");
-  const config = parseCodexConfig({ ...w.config, idleTimeoutMs: 100, killGraceMs: 1_000 });
+  // The idle limit is above node's start-up time, so the fake's SIGTERM handler (the TERM marker) is in place before the
+  // watchdog fires; at 100 ms, under load 155, the poll below twice never saw TERM (the fake most likely died first).
+  const config = parseCodexConfig({ ...w.config, idleTimeoutMs: 2_000, killGraceMs: 1_000 });
   const adapter = new CodexAdapter(config, { CODEX_HOME: w.source }, undefined, { installation: w.installation, rateLimitDelaysMs: [] });
   const controller = new AbortController();
   const pending = failure(adapter.plan({ ...w.context, abortSignal: controller.signal }));
