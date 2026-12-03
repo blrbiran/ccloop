@@ -217,6 +217,19 @@ describe("node:test's spec reporter: the runner's own counts, and the failing te
       expect(edited).not.toBe(output);
       expect(parseTestOutcomes(edited, cwd)).toMatchObject({ parseStatus: "ambiguous", identities: [] });
     });
+    it("a suite line printed at the wrong depth above a nested test (its path would skip a level)", () => {
+      const { output, cwd } = loadSpec(NAME);
+      const edited = output.replace(/^ {2}▶ inner$/m, "▶ inner");
+      expect(edited).not.toBe(output);
+      expect(parseTestOutcomes(edited, cwd)).toMatchObject({ parseStatus: "ambiguous", identities: [] });
+    });
+    it("two entries for one test path (the same leaf twice in one suite) are refused by the count", () => {
+      const { output, cwd } = loadSpec(NAME);
+      // outer B's leaf renamed so its path equals outer A's: same file, same path, two entries, seven failures.
+      const edited = output.replace(/^▶ outer B$/m, "▶ outer A");
+      expect(edited).not.toBe(output);
+      expect(parseTestOutcomes(edited, cwd)).toMatchObject({ parseStatus: "ambiguous", identities: [] });
+    });
   });
 
   it("a failing todo test is listed but is not a failure (node 22.23 prints it with ✖)", () => {

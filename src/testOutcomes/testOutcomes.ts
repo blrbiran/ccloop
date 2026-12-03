@@ -310,10 +310,9 @@ function nodeSpecIdentities(lines: readonly string[], summaryAt: number, failed:
       testPath.unshift(suite[2]!);
       need -= 2;
     }
-    const key = testIdKey(file, testPath);
-    if (identities.has(key)) return null;
     const body = lines.slice(index + 2).find((line) => line.trim() !== "") ?? "";
-    identities.set(key, identityOf(file, testPath, normalizeText(SPEC_ENTRY.test(body) ? "" : body, cwd)));
+    // Two entries with one path collapse here, and the count below then refuses the run.
+    identities.set(testIdKey(file, testPath), identityOf(file, testPath, normalizeText(SPEC_ENTRY.test(body) ? "" : body, cwd)));
   }
   return identities.size === failed ? [...identities.values()].sort(byIdentity) : null;
 }
