@@ -4,9 +4,11 @@
 // after the evidence directory in the error (the error code and its prefix are unchanged; Orca matches on them), in
 // decode-error.txt, in the failure cause's detail (the text Orca already reads through collect), and, for codex and
 // claude, in execution-format-issues.json. execution-normalization.json keeps its exact shape: Orca parses it strictly.
-// Ruling: the human named four criteria for rewriting (2026-12-05, Orca session 8f752ce6, 「授权 ccloop #634 四条判据」), each
-// marked below. The schema is still not loosened: #634 accepts a string commandOutputs as one entry at the Codex execute
-// boundary only -- every other field shape is refused there, and Claude and OMP still refuse the string.
+// The schema is not loosened: a string commandOutputs still fails.
+// ERRATUM (2026-12-05, Orca session 8f752ce6, human authorization 「授权 ccloop #634 四条判据」): the sentence above is kept
+// verbatim and is now true only outside the Codex execute boundary. #634 accepts a string commandOutputs there as one
+// entry; every other field shape is still refused there, and Claude and OMP still refuse the string. The four criteria
+// the human named carry their own `// Ruling:` below.
 import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
