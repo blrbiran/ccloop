@@ -44,7 +44,13 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 
 > **Orca 会话 `74135111`（2026-12-03 晚）：** 本仓发布的是 `fix(control): collect judges the worker's liveness before it reads the run … (#273)`，作为 Orca repin 的锚点，不是 handoff 提交。远端 `/usr/bin/git ls-remote` 现测；Orca 合入／面板安装状态见其 handoff §3.最新。历史 `5d3d0c09`、`c9926f89` 的推送与旧 pin 可从本文历史取回。Orca 真 ccloop E2E 的 `ORCA_CCLOOP_BIN` 用 **pin 检出构建的 realpath**（`/tmp` 软链会被拒）；重建：本仓 `git clone --local`、checkout pin、Node 22 下 `npm ci && npm run build`。Orca 从 `ccloop/test-outcomes` 读取失败身份，node:test spec 已覆盖。
 
-### 最新（2026-12-03 晚，Orca 会话 `74135111`）—— #273 存活探针先于状态读；#634 待逐条点名
+### 最新（2026-12-05，Orca 会话 `8f752ce6`）—— #634 已按四条具名授权合入 main
+
+- **#634 已合入本地 main**（`fix(codex): a commandOutputs given as one string is kept as one entry, not a discarded execute (#634)`，随后 `test(codex): preserve the existing #316 rejection criterion…`、`test(codex): the four #634 criteria the human named now refuse a shape no reading accepts (Rule 15)`、`docs(test): keep the #274 header sentence verbatim and append its named ERRATUM (Rule 16)`）。四条判据按人 2026-12-05「授权」逐条整条改写、未放宽，各带 `// Ruling:`；Claude/OMP 判据与共享 `SHAPES` 未动。门 `npm test -- --base main -- --minWorkers=1 --maxWorkers=2` 25 文件／280 过，合入后 main 同计数，`npm run build` 0。**未 repin**（Orca 仍钉 #273 `3c880e8`）。Go/Cargo 归属仍开放，未合入。
+- **实操坑（本轮实测）**：新建 worktree 若不先 `npm run build`，claude 组会因 `scripts/claude-phase-runner.mjs` 找不到 `dist/src/runtime/taskResult.js` 而假红（`claude-exit-error`），与判据无关。
+- **#654/#655 资格实验已跑**（Orca `docs/research/2026-12-05-orca-journal-and-ccloop-storage-harness.mjs`，全量 `/tmp/orca-653-full.jsonl`）：同 10,000 条数据三形态字节一致；游标 9990 读 NDJSON+offset 0.31 ms／SQLite 1.08／整份 JSON 11.4；单条 append SQLite 0.14 ms vs 文件 22–27 ms（含 fsync，负载 16–22 下偏大）；500 条顺序 SQLite 81 ms vs JSON 14 s。**未选型、未改 run 格式、未动 pin**；掉电与 fencing 未测。
+
+### 上一轮（2026-12-03 晚，Orca 会话 `74135111`）—— #273 存活探针先于状态读；#634 四条授权见上
 
 - **#273 已合入并为 repin 推送。** `collectExecution` 先判 worker 存活，再取 candidate／seal／stop proof，避免把正常结束的 worker 配上旧快照误报 lost。注入探针处完成 worker，在 clone 恢复原读序时 `workerLost` 实测红，新顺序绿。验证提交为该修复提交：`npm test -- --base main -- --minWorkers=1 --maxWorkers=2` 24 文件、154 过／1 红（`phasesCompleted` 的 5 秒超时，未改 main 的定向对照同样超时）；同命令加 `--testTimeout=15000` 为 24 文件、155 全过，**调整超时的门，不是默认门**。Build/typecheck 通过。原始日志 `/tmp/ccloop-liveness-74135111.i7q51o/npm-test.log`。
 - **#634 不合入**：保留 `fix/634-collect-liveness-runner-parsers` 的实现与新判据，旧判据未改。Rule 15 要求人逐条点名以下四项；本轮只有「批准改写所有必要的判据」，不代人宣布：
