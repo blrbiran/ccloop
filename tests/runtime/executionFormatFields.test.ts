@@ -4,7 +4,9 @@
 // after the evidence directory in the error (the error code and its prefix are unchanged; Orca matches on them), in
 // decode-error.txt, in the failure cause's detail (the text Orca already reads through collect), and, for codex and
 // claude, in execution-format-issues.json. execution-normalization.json keeps its exact shape: Orca parses it strictly.
-// The schema is not loosened: a string commandOutputs still fails.
+// Ruling: the human named four criteria for rewriting (2026-12-05, Orca session 8f752ce6, 「授权 ccloop #634 四条判据」), each
+// marked below. The schema is still not loosened: #634 accepts a string commandOutputs as one entry at the Codex execute
+// boundary only -- every other field shape is refused there, and Claude and OMP still refuse the string.
 import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -42,16 +44,22 @@ async function codexWith(final: string) {
 const rejection = (promise: Promise<unknown>) => promise.then(() => { throw new Error("expected a rejection"); }, (error: unknown) => error as Error & Record<string, unknown>);
 
 describe("codex execute: the decode failure names the refused field (#274)", () => {
-  for (const shape of SHAPES) it(`commandOutputs ${shape.name}`, async () => {
-    const f = await codexWith(JSON.stringify({ result: shape.body }));
+  // Ruling: the human named this criterion for rewriting (2026-12-05, Orca session 8f752ce6, 「授权 ccloop #634 四条判据」).
+  // Rewritten whole, not loosened: #634 accepts a string commandOutputs as one entry, so the codex trigger is a number and
+  // every assertion below still demands the refusal, naming `received number`. Claude and OMP keep the string case: only
+  // the Codex boundary has the projection.
+  for (const shape of SHAPES) it(`commandOutputs ${shape === SHAPES[0] ? "a number" : shape.name}`, async () => {
+    const body = shape === SHAPES[0] ? { ...fields, commandOutputs: 3 } : shape.body;
+    const received = shape === SHAPES[0] ? "number" : shape.received;
+    const f = await codexWith(JSON.stringify({ result: body }));
     const error = await rejection(new CodexAdapter(f.config).execute(f.context));
-    const call = await f.call(), detail = `commandOutputs: expected array, received ${shape.received}`;
+    const call = await f.call(), detail = `commandOutputs: expected array, received ${received}`;
     expect(error).toBeInstanceOf(ExecutionFormatFailure); // still the execution format failure, not a loosened success
     expect(error.message).toBe(`Error: codex-result-invalid: ${call}: ${detail}`);
     expect(error.formatDetail).toBe(`execution-format-invalid: ${detail}`);
     expect(await readFile(join(call, "decode-error.txt"), "utf8")).toBe(`Error: codex-result-invalid: ${detail}`);
     expect(JSON.parse(await readFile(join(call, "execution-format-issues.json"), "utf8"))).toEqual({ schema: "ccloop-execution-format-issues-v1",
-      issues: [{ path: "commandOutputs", expected: "array", received: shape.received, message: shape.received === "undefined" ? "Required" : `Expected array, received ${shape.received}` }] });
+      issues: [{ path: "commandOutputs", expected: "array", received, message: received === "undefined" ? "Required" : `Expected array, received ${received}` }] });
     // Orca's runDiagnosis parses this file with a strict schema: no new key may appear in it.
     const normalization = JSON.parse(await readFile(join(call, "execution-normalization.json"), "utf8")) as Record<string, Record<string, unknown>>;
     expect(Object.keys(normalization).sort()).toEqual(["diagnostic", "reason", "status"]);
@@ -59,7 +67,10 @@ describe("codex execute: the decode failure names the refused field (#274)", () 
   }, 30_000);
 
   it("a final that is not one JSON object keeps today's text and writes no issues file", async () => {
-    const final = `Done: ${JSON.stringify({ result: { ...fields, commandOutputs: "x" } })}`;
+    // Ruling: the human named this criterion for rewriting (2026-12-05, Orca session 8f752ce6, 「授权 ccloop #634 四条判据」).
+    // Rewritten whole, not loosened: the decorated final's malformed field is an object (a string is now one accepted entry),
+    // so the candidate still fails and the diagnostic is today's parse error, with no issues file.
+    const final = `Done: ${JSON.stringify({ result: { ...fields, commandOutputs: { ran: "x" } } })}`;
     const f = await codexWith(final);
     const error = await rejection(new CodexAdapter(f.config).execute(f.context));
     const call = await f.call();
@@ -81,13 +92,16 @@ describe("codex execute: the decode failure names the refused field (#274)", () 
   }, 30_000);
 
   it("reaches Orca through the run's stopReason and failure cause detail (runLoop over the codex adapter)", async () => {
-    const f = await codexWith(JSON.stringify({ result: SHAPES[0].body }));
+    // Ruling: the human named this criterion for rewriting (2026-12-05, Orca session 8f752ce6, 「授权 ccloop #634 四条判据」).
+    // Rewritten whole, not loosened: the object trigger (#634 accepts a string as one entry) with the full stopReason and
+    // failure-cause assertions kept -- Orca still reads the field name, expected and received out of both.
+    const f = await codexWith(JSON.stringify({ result: SHAPES[1].body }));
     const state = await runLoop(f.contract, f.runDir, new CodexAdapter(f.config));
     expect(state.status).toBe("failed");
-    expect(state.stopReason).toMatch(/codex-result-invalid: .*: commandOutputs: expected array, received string$/);
+    expect(state.stopReason).toMatch(/codex-result-invalid: .*: commandOutputs: expected array, received object$/);
     // Ruling: human approved necessary criteria changes this round (session 4389b15f, 2026-11-18: 「这一轮必要的判据都允许改。」)
     // Orca tester #347: a JSON answer of the wrong shape is now cause execution-shape (was unknown); the detail is unchanged.
-    expect(state.failureCause).toMatchObject({ cause: "execution-shape", phase: "execute", detail: "execution-format-invalid: commandOutputs: expected array, received string" });
+    expect(state.failureCause).toMatchObject({ cause: "execution-shape", phase: "execute", detail: "execution-format-invalid: commandOutputs: expected array, received object" });
   }, 60_000);
 });
 

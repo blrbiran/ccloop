@@ -54,9 +54,12 @@ describe("Codex execute log-array compatibility (#316)", () => {
     expect(result.stdoutStderrLog).toBe("first\nsecond");
   }, 30_000);
 
+  // Ruling: the human named this criterion for rewriting (2026-12-05, Orca session 8f752ce6, 「授权 ccloop #634 四条判据」).
+  // Rewritten whole, not loosened: #634 accepts a string commandOutputs as one entry, so the malformed core field is now an
+  // object -- no reading turns it into lines -- and the answer must still be refused, never coerced.
   for (const [name, body] of [
     ["non-string log element", { ...fields, stdoutStderrLog: ["first", 3] }],
-    ["malformed core field", { ...fields, commandOutputs: "ran" }],
+    ["malformed core field", { ...fields, commandOutputs: { ran: "ok" } }],
   ] as const) it(`refuses ${name} instead of coercing the answer`, async () => {
     const { adapter, fixture } = await execute(JSON.stringify({ result: body }));
     await expect(adapter.execute(fixture.context)).rejects.toThrow("codex-result-invalid");
