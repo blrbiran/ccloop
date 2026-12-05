@@ -6,9 +6,9 @@ import {resultFixture} from "./taskResultFixture.js";
 import {canonicalHash,canonicalJson,type ArtifactRefV1,type LoopStartEnvelope} from "../../src/control/protocol.js";
 import {normalizeExecutionFinal} from "../../src/runtime/executionNormalizer.js";
 import type {SavedResultAdmission,SavedResultPackage} from "../../src/control/savedResultRecovery.js";
-export async function savedRecoveryFixture(variant:"default"|"hidden"|"partial"="default"){
+export async function savedRecoveryFixture(variant:"default"|"hidden"|"partial"="default",privateRoot?:string){
  const fixtureRoot=fileURLToPath(new URL(`../fixtures/saved-result-legacy${variant==="default"?"":"-"+variant}/`,import.meta.url));
- const f=await resultFixture(),raw=JSON.parse(await readFile(join(fixtureRoot,"fixture.json"),"utf8"));
+ const f=await resultFixture(privateRoot),raw=JSON.parse(await readFile(join(fixtureRoot,"fixture.json"),"utf8"));
  const packagePath=join(f.sourceDir,"input/recovery");await mkdir(packagePath,{recursive:true,mode:0o700});
  const artifacts:Array<{ref:ArtifactRefV1;file:string}>=[];const bytes=new Map<string,Buffer>();
  for(const entry of raw.artifacts){const b=await readFile(join(fixtureRoot,entry.file));await writeFile(join(packagePath,entry.file),b,{mode:0o600});artifacts.push(entry);bytes.set(entry.ref.artifactId,b);}

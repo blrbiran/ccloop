@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { classifyOwnerProcess, parseLstartUtc, readProcessStart } from "../ownership/ownerLiveness.js";
 import { atomicReplacePrivateFile, ensurePrivateDirectory, readPrivateFile } from "./paths.js";
+import { ControlProtocolError } from "./protocol.js";
 
 export interface AcceptedRecordV1 {
   protocol: 1;
@@ -15,6 +16,7 @@ export interface AcceptedRecordV1 {
   acceptedAt: string;
   launch: "intended" | "claimed" | "sealed" | "unknown";
   worker: { pid: number; startedAt: string; nonce: string } | null;
+  storageFormat?: "json-v1";
 }
 
 const id = z.string().min(1).max(200).regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/);
@@ -35,6 +37,10 @@ const acceptedSchema = z
       .nullable(),
   })
   .strict();
+
+const acceptedReadSchema = acceptedSchema.extend({ storageFormat: z.unknown().optional() });
+const acceptedWriteSchema = acceptedSchema.extend({ storageFormat: z.literal("json-v1").optional() });
+const storageFormatTag = /^[a-z][a-z0-9-]{0,63}$/;
 
 function root(sourceDir: string): string {
   return join(sourceDir, "control");
@@ -57,9 +63,16 @@ export async function readAccepted(sourceDir: string): Promise<AcceptedRecordV1>
     if (error instanceof SyntaxError) throw new Error("control-accepted-invalid");
     throw error;
   }
-  const result = acceptedSchema.safeParse(parsed);
+  const result = acceptedReadSchema.safeParse(parsed);
   if (!result.success) throw new Error("control-accepted-invalid");
-  return result.data;
+
+  const { storageFormat, ...record } = result.data;
+  if (storageFormat === undefined) return record;
+  if (typeof storageFormat !== "string" || !storageFormatTag.test(storageFormat)) {
+    throw new ControlProtocolError("control-storage-format-invalid");
+  }
+  if (storageFormat !== "json-v1") throw new ControlProtocolError("control-storage-format-unsupported");
+  return { ...record, storageFormat };
 }
 
 export async function readAcceptedOptional(sourceDir: string): Promise<AcceptedRecordV1 | null> {
@@ -79,7 +92,7 @@ export async function readAcceptedOptional(sourceDir: string): Promise<AcceptedR
 }
 
 export async function writeAccepted(sourceDir: string, record: AcceptedRecordV1): Promise<void> {
-  const parsed = acceptedSchema.parse(record);
+  const parsed = acceptedWriteSchema.parse(record);
   await ensurePrivateDirectory(sourceDir, root(sourceDir));
   await atomicReplacePrivateFile(sourceDir, acceptedPath(sourceDir), Buffer.from(`${JSON.stringify(parsed)}\n`));
 }

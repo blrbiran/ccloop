@@ -9,8 +9,8 @@ import { runControlCommand } from "../../src/control/command.js";
 const exec = promisify(execFile);
 export const report = { schema: "task-result-v1", goal: "Produce answer", completedWork: ["Wrote answer"], conclusions: ["Agent claim"], limitations: [], outputs: [{path:"answer.txt",label:"Answer"}] };
 export const verified = {approved:true,rejectCategory:"",primaryTargetPaths:["answer.txt"],failingCommand:null,safeToRetry:false,evidence:["check passed"],pauseSignals:[],stopSignals:[]};
-export async function resultFixture() {
-  const root = await realpath(await mkdtemp("/private/tmp/results-task2-"));
+export async function resultFixture(privateRoot?: string) {
+  const root = privateRoot ?? await realpath(await mkdtemp("/private/tmp/results-task2-"));
   const repo = join(root,"repo"), sourceDir = join(root,"source");
   await mkdir(repo); await mkdir(sourceDir);
   const git = (args:string[]) => exec("/usr/bin/git",["-c","core.hooksPath=/private/tmp/opr26/safe-ccloop-hooks",...args],{cwd:repo});
