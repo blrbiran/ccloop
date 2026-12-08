@@ -49,6 +49,7 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 - `fix(control): a failed worker stops its handoff-request watcher and exits (Orca #644)`：run 抛错后 watcher 不停、worker 永不退出（实测 8 个泄漏 worker 活了 5 天）。判据 `tests/control/workerExitOnFailure.test.ts`（真进程，变异见红）。
 - `perf(control): a run's three steady file polls wait 250 ms, not 20/50/50 (Orca #644)`＋`test(control): a run's steady polls do not spin`：`src/control/steadyPoll.ts` 一个常量管 worker watcher／live ceiling／codex live usage；活 worker 空等 1.65% → 0.15% CPU（`docs/research/2026-12-08-worker-idle-cpu.mts`、`…-poller-cpu.mts`）。
 - 门：`npm test` 39 文件 264 过 exit 0（第一次 3 条超时，同树负载降后整门重跑全绿；`phasesCompleted` 5 s 超时在未改 main 上同样出现过）。Orca 已 repin 到此并发版（Orca handoff §3.最新、master spec §9.10）。
+- 2026-12-09（Orca 会话 `39dac7db`）：本仓零改动、pin 未动。该轮量「人在等什么」，最大的等待在 ccmem 的 prompt hook（Orca master spec §9.11）；ccloop 每个 run 的空等成本上一轮已降过（§9.10），这一轮没有新的 ccloop 热点。
 
 ### 上一轮（2026-12-05，Orca 会话 `8f752ce6`）—— #634 已按四条具名授权合入 main
 
