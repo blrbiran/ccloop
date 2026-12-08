@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import type { CodexPhase } from "./protocol.js";
 import { codexConfigFileArgs } from "../../agents/codexIsolation.js";
 import { causeDetail } from "../failureCause.js";
+import { STEADY_POLL_MS } from "../../control/steadyPoll.js";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const exec = promisify(execFile);
@@ -49,7 +50,7 @@ export class CodexLiveObserver {
     // Durable before the callback or next poll; crash cleanup can discover this UUID after process reaping.
     writeFileSync(join(this.evidenceDir, "thread.json"), JSON.stringify({threadId:this.id, codexHome:this.home,
       command:this.command,home:this.env.HOME,sourceCodexHome:this.source}), {mode:0o600});
-    this.timer = setInterval(() => { void this.poll().catch(() => undefined); }, 50);
+    this.timer = setInterval(() => { void this.poll().catch(() => undefined); }, STEADY_POLL_MS);
     void this.poll().catch(() => undefined);
   }
   async poll(): Promise<void> {

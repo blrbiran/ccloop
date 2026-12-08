@@ -30,6 +30,7 @@ import {
 import { readProcessStartedAt } from "./workerLauncher.js";
 import { recordCompletedPhase } from "./stopProof.js";
 import { testCrashPoint } from "./testCrashPoint.js";
+import { STEADY_POLL_MS } from "./steadyPoll.js";
 import { materializeExtraResultRepositories, materializeResultRepository } from "./resultRepository.js";
 import { runSingleCall } from "./singleCall.js";
 import { registerAttemptRefNamespace } from "../workspace/worktreeManager.js";
@@ -261,7 +262,7 @@ export async function runControlWorker(argv: string[]): Promise<void> {
           armRequest(next);
           break;
         }
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        await new Promise((resolve) => setTimeout(resolve, STEADY_POLL_MS));
       }
     })().catch((error: unknown) => {
       watcherError = error;

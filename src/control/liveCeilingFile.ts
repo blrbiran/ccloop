@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import { open, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { liveCeilingSchema, type LiveCeiling } from "../budget/liveCeiling.js";
+import { STEADY_POLL_MS } from "./steadyPoll.js";
 import { atomicReplacePrivateFile, ensurePrivateDirectory, readPrivateFile } from "./paths.js";
 import { canonicalHash, canonicalJson, ControlProtocolError, type StartEnvelopeV3 } from "./protocol.js";
 import { readAcceptedOptional } from "./store.js";
@@ -105,7 +106,7 @@ export function createLiveCeilingWatch(
       // Orca follow-up H (C3): stop() may have run during the read above, when `wake` still belonged to the last sleep;
       // sleeping now on an unref'd timer nobody wakes lets a worker holding nothing else exit before it seals.
       if (stopped) break;
-      await new Promise<void>((resolve) => { const timer = setTimeout(resolve, 50); timer.unref(); wake = () => { clearTimeout(timer); resolve(); }; });
+      await new Promise<void>((resolve) => { const timer = setTimeout(resolve, STEADY_POLL_MS); timer.unref(); wake = () => { clearTimeout(timer); resolve(); }; });
     }
   })();
   return {
