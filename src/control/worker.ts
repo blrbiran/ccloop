@@ -207,6 +207,10 @@ export async function runControlWorker(argv: string[]): Promise<void> {
 
   let sealed = false;
   let liveCeilingWatch: ReturnType<typeof createLiveCeilingWatch> | undefined;
+  // Orca #644: the handoff-request watcher polls on a timer, so whatever ends the worker must stop it -- a failure too.
+  // Only the settle paths stopped it before, and a run that threw left the worker polling (a deleted source directory
+  // reads as "no request yet") and alive forever.
+  let stopWatcher = (): void => undefined;
   try {
     const envelope = parseControlRequest("accept", await readJson(sourceDir, "envelope.json")) as StartEnvelopeV3;
     // Agent selection (2026-09-26), spec §4.6: accept sealed the materialized agent config; re-check it with the
@@ -264,6 +268,10 @@ export async function runControlWorker(argv: string[]): Promise<void> {
       stopRequested.requested = true;
       phaseAbort.abort();
     });
+    stopWatcher = () => {
+      watcherStopped = true;
+      clearTimeout(deadlineTimer);
+    };
     const onProcessRegistered = async (registration: { pid: number; pgid: number; startedAt: string; phase: string }): Promise<void> => {
       await registerProcess(sourceDir, registration);
       const request = await readHandoffRequestOptional(sourceDir);
@@ -460,6 +468,7 @@ export async function runControlWorker(argv: string[]): Promise<void> {
     await recordWorkerError(sourceDir, error).catch(() => undefined);
     throw error;
   } finally {
+    stopWatcher();
     await liveCeilingWatch?.stop();
     if (!sealed) await sealAcceptedWorker(sourceDir, executionId, nonce);
   }
