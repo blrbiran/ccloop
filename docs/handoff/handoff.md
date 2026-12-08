@@ -44,7 +44,13 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 
 > **Orca 会话 `74135111`（2026-12-03 晚）：** 本仓发布的是 `fix(control): collect judges the worker's liveness before it reads the run … (#273)`，作为 Orca repin 的锚点，不是 handoff 提交。远端 `/usr/bin/git ls-remote` 现测；Orca 合入／面板安装状态见其 handoff §3.最新。历史 `5d3d0c09`、`c9926f89` 的推送与旧 pin 可从本文历史取回。Orca 真 ccloop E2E 的 `ORCA_CCLOOP_BIN` 用 **pin 检出构建的 realpath**（`/tmp` 软链会被拒）；重建：本仓 `git clone --local`、checkout pin、Node 22 下 `npm ci && npm run build`。Orca 从 `ccloop/test-outcomes` 读取失败身份，node:test spec 已覆盖。
 
-### 最新（2026-12-08，Orca 会话 `67427850`）—— worker 失败后退出；稳态轮询 250 ms；Orca 已 repin 并发版
+### 最新（2026-12-09 第七轮，Orca 会话 `43877970`）—— 只清了死代码；不 repin
+
+- `chore(dead-code): drop unreferenced exports, imports and a dead store (Orca #644 round seven)`：涉及 10 个文件，净减 47 行，没有行为变化。合入后在主检出重建了 `dist`。
+- **门是红的，但不是这次改的**：`npm test` 在 `savedResultRecovery.native`、`cli.test.ts > parseArgs`、`phasesCompleted`（5 s 超时）三处红。在上一个 main 的 `git clone --local` 副本上、同样负载（约 25）下跑，同样这几个文件以同样方式红，所以是既有的负载 flake（Orca master spec §9.12 第 10 条）。低负载全绿的门这一轮没有见到。
+- **Orca 的 pin 没动**：这次改动对 Orca 没有收益。
+
+### 上一轮（2026-12-08，Orca 会话 `67427850`）—— worker 失败后退出；稳态轮询 250 ms；Orca 已 repin 并发版
 
 - `fix(control): a failed worker stops its handoff-request watcher and exits (Orca #644)`：run 抛错后 watcher 不停、worker 永不退出（实测 8 个泄漏 worker 活了 5 天）。判据 `tests/control/workerExitOnFailure.test.ts`（真进程，变异见红）。
 - `perf(control): a run's three steady file polls wait 250 ms, not 20/50/50 (Orca #644)`＋`test(control): a run's steady polls do not spin`：`src/control/steadyPoll.ts` 一个常量管 worker watcher／live ceiling／codex live usage；活 worker 空等 1.65% → 0.15% CPU（`docs/research/2026-12-08-worker-idle-cpu.mts`、`…-poller-cpu.mts`）。
