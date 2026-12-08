@@ -7,7 +7,6 @@ import { atomicReplacePrivateFile, ensurePrivateDirectory } from "./paths.js";
 
 export const MAX_TASK_RESULT_FILES = 64;
 export const MAX_TASK_RESULT_FILE_BYTES = 1048576;
-export const MAX_TASK_RESULT_PREVIEW_BYTES = 131072;
 export const MAX_TASK_RESULT_EVIDENCE_BYTES = 16 * 1024 * 1024;
 export const taskResultDigest = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
 export function safeTaskResultPath(path: string): boolean {

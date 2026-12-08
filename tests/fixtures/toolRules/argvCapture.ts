@@ -133,14 +133,3 @@ export async function captureOmp(m: CaptureModules, phase: Phase, w: World): Pro
   const outcome = JSON.parse(await readFile(join(await onlyCall(join(w.runDir, "omp", "1", phase)), "outcome.json"), "utf8")) as Record<string, unknown>;
   return { args: normalise(outcome.args as string[], w), outcome };
 }
-
-/** The executor prompt for RAW_CONTRACT with a fixed plan, as plain text. */
-export function executorPrompt(m: CaptureModules, raw: unknown = RAW_CONTRACT): string {
-  const contract = m.loopContractSchema.parse(structuredClone(raw));
-  return m.buildExecutorPrompt({ contract, plan: { summary: "Set answer to 42", primaryTargetPaths: ["answer.txt"] } });
-}
-
-/** RAW_CONTRACT as parsed, in canonical JSON. */
-export function contractBytes(m: CaptureModules, raw: unknown = RAW_CONTRACT): string {
-  return m.canonicalJson(m.loopContractSchema.parse(structuredClone(raw)));
-}

@@ -113,12 +113,7 @@ export class IdleWatch {
 
 /** codex `--json` lines: tool items open on item.started and close on item.completed (spec §2.2 codex). */
 const CODEX_TOOL_ITEMS = new Set(["command_execution", "mcp_tool_call", "web_search"]);
-export function codexToolEvent(line: string, watch: IdleWatch): void {
-  let row: unknown;
-  try { row = JSON.parse(line); } catch { return; }
-  codexToolRow(row, watch);
-}
-/** codexToolEvent on a line already parsed (live transcript: the phase's stream fold parses each line once). */
+/** Takes a line already parsed (live transcript: the phase's stream fold parses each line once). */
 export function codexToolRow(row: unknown, watch: IdleWatch): void {
   const r = row as { type?: unknown; item?: { id?: unknown; type?: unknown } } | null;
   if (r === null || typeof r !== "object" || typeof r.item?.id !== "string") return;
@@ -126,13 +121,10 @@ export function codexToolRow(row: unknown, watch: IdleWatch): void {
   if (r.type === "item.completed") watch.toolEnded(r.item.id);
 }
 
-/** omp `--mode json` lines: tool_execution_start / tool_execution_end by toolCallId (spec §2.2 omp). */
-export function ompToolEvent(line: string, watch: IdleWatch): void {
-  let row: unknown;
-  try { row = JSON.parse(line); } catch { return; }
-  ompToolRow(row, watch);
-}
-/** ompToolEvent on a line already parsed (live transcript: the phase's stream fold parses each line once). */
+/**
+ * omp `--mode json` lines: tool_execution_start / tool_execution_end by toolCallId (spec §2.2 omp).
+ * Takes a line already parsed (live transcript: the phase's stream fold parses each line once).
+ */
 export function ompToolRow(row: unknown, watch: IdleWatch): void {
   const r = row as { type?: unknown; toolCallId?: unknown } | null;
   if (r === null || typeof r !== "object" || typeof r.toolCallId !== "string") return;

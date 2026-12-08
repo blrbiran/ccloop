@@ -119,7 +119,7 @@ export async function settleSavedResult(input:LoopStartEnvelope):Promise<{ref:Ar
 async function readSettlement(input:LoopStartEnvelope,ref:ArtifactRefV1):Promise<SavedResultSettlement>{
  const identity=await savedResultIdentity(input),receipt=savedResultSettlementSchema.parse(JSON.parse((await readSavedBytes(input.work.sourceDir,ref)).toString()));
  if(canonicalHash(identity)!==canonicalHash(receipt.identity)||canonicalHash(receipt.recoveryOf)!==canonicalHash(input.savedResultRecovery?.recoveryOf))throw Error("saved-result-settlement-authority-invalid");
- const {usageObservations,...all}=receipt;
+ const {usageObservations}=receipt;
  for(const r of [receipt.state,...(receipt.lifecycle?[receipt.lifecycle]:[]),receipt.accepted,receipt.envelope,receipt.usage,receipt.stopProof,...usageObservations.map(a=>a.copy)])await readSavedBytes(input.work.sourceDir,r);
  const ledger=JSON.parse((await readSavedBytes(input.work.sourceDir,receipt.usage)).toString());
  if(ledger.events.length!==usageObservations.length||usageObservations.some((a,i)=>canonicalHash(a.source)!==canonicalHash(ledger.events[i].source)||a.source.hash!==a.copy.hash))throw Error("saved-result-settlement-authority-invalid");

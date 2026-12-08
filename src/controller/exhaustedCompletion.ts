@@ -1,7 +1,6 @@
 import {execFile} from "node:child_process";
 import {promisify} from "node:util";
 import {lstat,mkdir,mkdtemp,readFile,readdir,rm,writeFile} from "node:fs/promises";
-import {createHash} from "node:crypto";
 import {join,dirname} from "node:path";
 import {z} from "zod";
 import {canonicalHash,canonicalJson,isLoopEnvelope,type ArtifactRefV1,type StartEnvelopeV3} from "../control/protocol.js";
@@ -12,18 +11,16 @@ import {captureWorktreeSnapshot} from "./executionFormatFailure.js";
 import {parseMaterializedAgentConfig,agentConfigHash} from "../agents/materialize.js";
 import type {MaterializedAgentConfigV1} from "../agents/types.js";
 import {normalizeCodexExecutionFinal,normalizeExecutionFinal,EXECUTION_NORMALIZER_VERSION} from "../runtime/executionNormalizer.js";
-import {decodeCodexResult,decodeCodexUsage,codexModelUsage} from "../runtime/codex/protocol.js";
-import {loopContractSchema,type LoopContract} from "../contract/schema.js";
+import {decodeCodexResult} from "../runtime/codex/protocol.js";
+import {type LoopContract} from "../contract/schema.js";
 import {appendEvent} from "../persistence/fileStore.js";
 import {codexSkillsPendingPath} from "../runtime/codex/codexSkills.js";
 import {probeProcessGroup} from "../ownership/probeProcessGroup.js";
 
 const exec=promisify(execFile);
-const git=async(cwd:string,...args:string[])=>(await exec("/usr/bin/git",["-c","core.hooksPath=/dev/null",...args],{cwd,maxBuffer:16*1024*1024,timeout:30000})).stdout.trim();
 const read=(root:string,path:string)=>readTaskResultFile(root,path,16*1024*1024);
 const missing=async(path:string)=>{try{await lstat(path);return false;}catch(e){if((e as NodeJS.ErrnoException).code==="ENOENT")return true;throw e;}};
 const processSchema=z.object({pid:z.number().int().positive(),pgid:z.number().int().positive(),startedAt:z.string().min(1),phase:z.literal("execute")}).strict();
-const digest=(b:Buffer)=>createHash("sha256").update(b).digest("hex");
 
 export interface ExhaustedCaptureInput {
   input:StartEnvelopeV3;runDir:string;worktreePath:string;attempt:number;attemptStartHead:string;resolvedBase:string|null;
@@ -199,5 +196,3 @@ export async function finalizeExhaustedCandidate(runDir:string,highWater:number)
   await writeCandidate(runDir,{...candidate,usage:{...candidate.usage,highWater},artifacts:{...candidate.artifacts,usageLedger,usageObservations:[...prior,{source:last.source,copy}]}});
 }
 
-/** A hash of the bytes a caller can re-derive; used only in diagnostics. */
-export const candidateDigest=(candidate:ExhaustedCandidate):string=>digest(Buffer.from(canonicalJson(candidate)));

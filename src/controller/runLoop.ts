@@ -2,7 +2,7 @@ import { attachedCause, causeDetail, type RunFailureCauseV1 } from "../runtime/f
 import { runSetupCommands, type SetupOutcome } from "./setupCommands.js";
 import {testCrashPoint} from "../control/testCrashPoint.js";
 import {canonicalHash} from "../control/protocol.js";
-import {loadSavedResultRecovery,materializeSavedResult,boundSavedResultRuntime,assertSavedResultFence,type LoadedSavedResult} from "../control/savedResultRecovery.js";
+import {loadSavedResultRecovery,materializeSavedResult,boundSavedResultRuntime,assertSavedResultFence} from "../control/savedResultRecovery.js";
 import {persistSavedResultMode,readSavedResultMode,hasSavedResultEntry,enterSavedResultVerification,assertSavedResultUnmodified,recoverSavedResultEntry,persistSavedResultCompletion,runSavedResultCheck,prepareSavedResultVerification,hasPreparedSavedResultProof} from "./verifySavedResult.js";
 import type { MaterializedAgentConfigV1 } from "../agents/types.js";
 import { captureExecutionFormatFailure, ExecutionFormatFailure, resolveCheckpointOriginalBase } from "./executionFormatFailure.js";
@@ -1347,7 +1347,6 @@ async function persistBoundaryAnalysis(
     async () => {
       let ownerRecord = await readOwnerRecord(runDir);
       let ownership = evaluateOwnershipFor(ownerRecord);
-      let nextOwnerRecord: OwnerRecord | null = null;
       let nextOwnerEpoch: number | null = null;
       let eligibleForContinuation = false;
 
@@ -1393,7 +1392,6 @@ async function persistBoundaryAnalysis(
           // record it expected. A genuine foreign transfer fails that CAS instead, and never
           // reaches this line.
           heartbeat.adopt(transfer.ownerRecord);
-          nextOwnerRecord = transfer.ownerRecord;
           nextOwnerEpoch = transfer.ownerRecord.currentOwnerEpoch;
           eligibleForContinuation = transfer.eligibleForContinuation;
         } catch (error) {

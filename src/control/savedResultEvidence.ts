@@ -33,7 +33,6 @@ export const executionFormatFailureSchema=z.object({
   snapshot:ref,completeness:z.object({complete:z.literal(true),parts:z.tuple([z.literal("original-process"),z.literal("original-stream"),z.literal("actual-usage"),z.literal("successful-plan"),z.literal("verifier-not-entered"),z.literal("tree-index-bundle-files")])}).strict(),
   capturedAt:z.string().datetime({offset:true}),captureOwner:z.string().min(1),
 }).strict();
-export type ExecutionFormatFailureCapsule=z.infer<typeof executionFormatFailureSchema>;
 export const savedResultCollectionSchema=z.object({
   schema:z.literal("ccloop-saved-result-evidence-v1"),identity:taskResultIdentitySchema,attempt:safe,capsule:ref.nullable(),reason:z.string().nullable(),
 }).strict();
@@ -73,7 +72,6 @@ export const ompWithoutFinalCompletionSchema=ompWithoutFinalCandidateSchema.omit
   published:z.object({sha:oid,base:oid,ref:z.string().startsWith("refs/ccloop/"),tree:oid}).strict(),
   stop:z.object({executionId:taskResultIdentitySchema.shape.executionId,generation:positive,isolated:z.literal(true)}).strict(),
 }).strict();
-export type OmpWithoutFinalCompletion=z.infer<typeof ompWithoutFinalCompletionSchema>;
 export const exhaustedCompletionSchema=z.object({
   schema:z.literal("ccloop-execution-complete-before-verification-v1"),
   identity:taskResultIdentitySchema,attempt:positive,
@@ -92,7 +90,6 @@ export const exhaustedCompletionSchema=z.object({
   stop:z.object({executionId:idSchema,generation:positive,isolated:z.literal(true)}).strict(),
   capturedAt:z.string().datetime({offset:true}),
 }).strict();
-export type ExhaustedCompletion=z.infer<typeof exhaustedCompletionSchema>;
 export function savedResultPath(source:string,ref:ArtifactRefV1):string {
   if(!artifactRefSchema.safeParse(ref).success || ref.artifactId!==`saved-result-${ref.hash}`)throw new ControlProtocolError("control-saved-result-ref-invalid");
   return join(source,"control","saved-result-evidence",`${ref.artifactId}.bin`);

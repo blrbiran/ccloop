@@ -1,5 +1,3 @@
-export type ClaudePhase = "plan" | "execute" | "verify";
-
 type ClaudePhaseRequestBase = {
   prompt: string;
   attempt: number;

@@ -1,4 +1,4 @@
-import {budgetAmountSchema,type BudgetAmount} from "../budget/tokenPolicy.js";
+import {budgetAmountSchema} from "../budget/tokenPolicy.js";
 import {usageLedgerSchema} from "./usage.js";
 import { z } from "zod";
 import { artifactRefSchema, recoveryOfSchema, idSchema, type LoopStartEnvelope } from "./protocol.js";
@@ -39,11 +39,11 @@ export type SavedResultEligibility={status:"unavailable";reason:string}|{status:
 import {createHash} from "node:crypto";
 import {constants} from "node:fs";
 import {lstat,open,readdir,realpath,mkdtemp,writeFile,rm,mkdir,chmod} from "node:fs/promises";
-import {dirname,isAbsolute,join,resolve} from "node:path";
+import {dirname,isAbsolute,join} from "node:path";
 import {tmpdir} from "node:os";
 import {execFile,spawn} from "node:child_process";
 import {promisify} from "node:util";
-import {canonicalHash,canonicalJson,startEnvelopeSchema,type ArtifactRefV1} from "./protocol.js";
+import {canonicalHash,startEnvelopeSchema,type ArtifactRefV1} from "./protocol.js";
 import {loopContractSchema,type LoopContract} from "../contract/schema.js";
 import {parseMaterializedAgentConfig,agentConfigHash} from "../agents/materialize.js";
 import {normalizeCodexExecutionFinal,normalizeExecutionFinal} from "../runtime/executionNormalizer.js";
@@ -620,7 +620,6 @@ export async function materializeSavedResult(repo:string,runDir:string,attempt:n
 }
 
 export const savedResultSourcePackageSchema=savedResultPackageSchema.omit({admission:true}).extend({schema:z.literal("ccloop-saved-result-source-package-v1")}).strict();
-export type SavedResultSourcePackage=z.infer<typeof savedResultSourcePackageSchema>;
 export interface SavedResultSourceInput {source:LoopStartEnvelope;sourceAttempt:number;packagePath:string;packageHash:string}
 export async function readSavedResultSourceEligibility(input:SavedResultSourceInput){
  if(input.source.work.additionalRepos!==undefined)return MULTI_REPO_INELIGIBLE;
@@ -647,7 +646,6 @@ export async function readSavedResultSourceEligibility(input:SavedResultSourceIn
 export const interruptedSavedResultSchema=z.object({schema:z.literal("ccloop-saved-result-interrupted-v1"),
  envelope:artifactRefSchema,accepted:artifactRefSchema,package:artifactRefSchema,admission:artifactRefSchema,state:artifactRefSchema,lifecycle:artifactRefSchema,usage:artifactRefSchema,
  accounting:savedResultAdmissionSchema.shape.accounting,artifacts:z.array(artifactRefSchema)}).strict();
-export type InterruptedSavedResult=z.infer<typeof interruptedSavedResultSchema>;
 async function validateInterruptedPredecessor(input:LoopStartEnvelope,loaded:Awaited<ReturnType<typeof loadPackage>>,baseInherited:z.infer<typeof amount>,depth=0):Promise<z.infer<typeof amount>>{
  if(depth>100)fail("saved-result-lineage-too-large");
  const predecessor=loaded.admission.predecessor;if(!predecessor)return baseInherited;
