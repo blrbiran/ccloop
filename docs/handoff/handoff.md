@@ -44,7 +44,13 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 
 > **Orca 会话 `74135111`（2026-12-03 晚）：** 本仓发布的是 `fix(control): collect judges the worker's liveness before it reads the run … (#273)`，作为 Orca repin 的锚点，不是 handoff 提交。远端 `/usr/bin/git ls-remote` 现测；Orca 合入／面板安装状态见其 handoff §3.最新。历史 `5d3d0c09`、`c9926f89` 的推送与旧 pin 可从本文历史取回。Orca 真 ccloop E2E 的 `ORCA_CCLOOP_BIN` 用 **pin 检出构建的 realpath**（`/tmp` 软链会被拒）；重建：本仓 `git clone --local`、checkout pin、Node 22 下 `npm ci && npm run build`。Orca 从 `ccloop/test-outcomes` 读取失败身份，node:test spec 已覆盖。
 
-### 最新（2026-12-05，Orca 会话 `8f752ce6`）—— #634 已按四条具名授权合入 main
+### 最新（2026-12-08，Orca 会话 `67427850`）—— worker 失败后退出；稳态轮询 250 ms；Orca 已 repin 并发版
+
+- `fix(control): a failed worker stops its handoff-request watcher and exits (Orca #644)`：run 抛错后 watcher 不停、worker 永不退出（实测 8 个泄漏 worker 活了 5 天）。判据 `tests/control/workerExitOnFailure.test.ts`（真进程，变异见红）。
+- `perf(control): a run's three steady file polls wait 250 ms, not 20/50/50 (Orca #644)`＋`test(control): a run's steady polls do not spin`：`src/control/steadyPoll.ts` 一个常量管 worker watcher／live ceiling／codex live usage；活 worker 空等 1.65% → 0.15% CPU（`docs/research/2026-12-08-worker-idle-cpu.mts`、`…-poller-cpu.mts`）。
+- 门：`npm test` 39 文件 264 过 exit 0（第一次 3 条超时，同树负载降后整门重跑全绿；`phasesCompleted` 5 s 超时在未改 main 上同样出现过）。Orca 已 repin 到此并发版（Orca handoff §3.最新、master spec §9.10）。
+
+### 上一轮（2026-12-05，Orca 会话 `8f752ce6`）—— #634 已按四条具名授权合入 main
 
 - **#634 已合入 main**（`fix(codex): a commandOutputs given as one string is kept as one entry, not a discarded execute (#634)`，随后 `test(codex): preserve the existing #316 rejection criterion…`、`test(codex): the four #634 criteria the human named now refuse a shape no reading accepts (Rule 15)`、`docs(test): keep the #274 header sentence verbatim and append its named ERRATUM (Rule 16)`）。四条按 2026-12-05 具名授权逐条改写、未放宽，均带 `// Ruling:`；Claude/OMP 与共享 `SHAPES` 未动。上一轮 `npm test -- --base main -- --minWorkers=1 --maxWorkers=2` 25 文件／280 过，合入后同计数，`npm run build` 0。**2026-12-05 Orca 已 repin 并推送，证据见下方滚动节**。Go/Cargo 归属仍开放，未合入。
 - **实操坑（本轮实测）**：新建 worktree 若不先 `npm run build`，claude 组会因 `scripts/claude-phase-runner.mjs` 找不到 `dist/src/runtime/taskResult.js` 而假红（`claude-exit-error`），与判据无关。
