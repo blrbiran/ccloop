@@ -103,6 +103,11 @@ export interface LoopWork {
    * beside `mode`. With it the worker records every attempt end as a commit (collect `attempt`) and makes no result repository.
    */
   attemptDelivery?: "ref-v1";
+  /**
+   * Orca #644 round eight: with it collect reports the run's `contextUsage` (src/control/contextUsage.ts); without it collect
+   * answers exactly as before, so a caller that never asked sees no new key.
+   */
+  contextUsage?: "v1";
 }
 
 export interface AdditionalRepoWorkV1 {
@@ -342,6 +347,8 @@ const loopWorkSchema = z
     memory: memorySchema,
     additionalRepos: additionalReposWorkSchema,
     handoff: handoffDirsSchema,
+    // Orca #644 round eight: optional, so an envelope without it parses and hashes exactly as before.
+    contextUsage: z.literal("v1").optional(),
   })
   .strict()
   .refine((work) => atMostOneSkillDirectory(work), {
@@ -377,6 +384,8 @@ const nullableLoopWorkSchema = z.object({
   // Change-sized runs (Orca spec 2026-11-19 §6.1): optional, so an envelope without it parses and hashes exactly as before.
   // Only this protocol-4 work schema knows it; the protocol-3 loopWorkSchema is strict and refuses it.
   attemptDelivery: z.literal("ref-v1").optional(),
+  // Orca #644 round eight: optional, as in loopWorkSchema.
+  contextUsage: z.literal("v1").optional(),
 }).strict().refine(work => atMostOneSkillDirectory(work)).refine(work => workKeysMatchContract(work));
 const v4StartEnvelopeSchema = z.object({
   protocol: z.literal(4), contractHash: hashSchema, tokenPolicy: tokenPolicySchema.optional(),

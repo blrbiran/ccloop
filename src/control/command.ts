@@ -256,7 +256,8 @@ export const collectionSchema = z.object({
   liveUsage: z.object({ schema: z.literal("ccloop-live-usage-v1"), runId: z.string().min(1), attempt: safeInteger.positive(),
     phase: z.enum(["plan","execute","verify"]), callId: z.string().regex(/^call-[^/]+$/),
     threadId: z.string().uuid(), tokens: safeInteger.positive(), observedAt: z.string().datetime(), revision: safeInteger.positive() }).strict().optional(),
-  // Orca #644 round eight: the loop phases' context occupancy (src/control/contextUsage.ts); present iff a call left one.
+  // Orca #644 round eight: the loop phases' context occupancy (src/control/contextUsage.ts); present iff the envelope carries
+  // work.contextUsage "v1" and a call left a reading.
   // Orca's collect parse must accept it before the repin.
   contextUsage: z.object({
     current: z.object({ callId: z.string().regex(/^call-[^/]+$/), attempt: safeInteger.positive(), phase: z.enum(["plan", "execute", "verify"]),

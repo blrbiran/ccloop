@@ -9,7 +9,7 @@ import { createContract } from "../controller/optionalFixture.js";
 import { FIXTURE_SELECTION } from "./agentsFixture.js";
 
 // Orca #644 round eight (Orca spec 2026-12-09 §2.4 K-C5, §4 finding 8): collect is how Orca learns a worker's context
-// occupancy. It reports the newest call's reading as `current` (Orca hands off on the current call only: an earlier call's
+// occupancy, when the envelope asks for it (work.contextUsage "v1"). It reports the newest call's reading as `current` (Orca hands off on the current call only: an earlier call's
 // context is gone) and the run's peak; absent when no call left a reading, so a run without it reads byte for byte as before.
 const roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
@@ -21,7 +21,7 @@ async function world() {
   const amount = { tokens: 1, activeMs: 1, attempts: 1, sessions: 1 };
   const envelope = {
     protocol: 3, claim: { groupId: "group-1", workItemId: "work-1", taskId: "task-1", runId: "run-1", generation: 1, graphVersion: 1, targetVersion: 1, commandId: "command-1", configHash: "c".repeat(64), agent: FIXTURE_SELECTION, grant: { work: amount, handoff: amount }, ownerToken: "owner-1" },
-    contractHash: canonicalHash(contract), inputCheckpoint: null, work: { kind: "loop", contract, targetRepo: root, base: "main", sourceDir: root },
+    contractHash: canonicalHash(contract), inputCheckpoint: null, work: { kind: "loop", contract, targetRepo: root, base: "main", sourceDir: root, contextUsage: "v1" },
   } as LoopStartEnvelope;
   const run = join(root, "run");
   await mkdir(join(run, "context-usage"), { recursive: true, mode: 0o700 });
@@ -50,6 +50,13 @@ describe("collect reports the run's context usage (Orca #644 round eight)", () =
     const answer = await runControlCommand(["collect", "--agents", join(w.root, "absent-agents.json")], JSON.stringify({ input: w.envelope, afterSeq: 0 }));
     expect(answer.code, answer.stderr).toBe(0);
     expect(JSON.parse(answer.stdout).contextUsage).toEqual(expected);
+  });
+
+  it("K-C5: absent when the envelope did not ask for it, even with a reading on disk (a caller that never asked sees no new key)", async () => {
+    const w = await world();
+    await w.reading("claude.1.execute.call-aaaaaa.json", doc("call-aaaaaa", 9, 9, 1, "2026-12-09T10:00:00.000Z"));
+    const { contextUsage: _asked, ...work } = w.envelope.work as typeof w.envelope.work & { contextUsage?: string };
+    expect(Object.hasOwn(await collectExecution({ ...w.envelope, work } as LoopStartEnvelope, 0), "contextUsage")).toBe(false);
   });
 
   it("skips a malformed, misnamed or linked reading rather than failing collect", async () => {
