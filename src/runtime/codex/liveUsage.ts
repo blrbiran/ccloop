@@ -8,6 +8,7 @@ import type { CodexPhase } from "./protocol.js";
 import { codexConfigFileArgs } from "../../agents/codexIsolation.js";
 import { causeDetail } from "../failureCause.js";
 import { STEADY_POLL_MS } from "../../control/steadyPoll.js";
+import { ContextUsageWriter } from "../contextUsage.js";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const exec = promisify(execFile);
@@ -39,10 +40,13 @@ export class CodexLiveObserver {
   private polling = false;
   private timer: NodeJS.Timeout | undefined;
   private stopped = false;
+  private readonly context: ContextUsageWriter;
   // `source`: the installation's own CODEX_HOME the private one links to (Orca tester #349: the delete's config-file pair).
   constructor(private readonly home: string, private readonly command: string[], private readonly env: NodeJS.ProcessEnv,
     private readonly evidenceDir: string, private readonly identity: {runId: string; attempt: number; phase: CodexPhase},
-    private readonly onUsage?: (tokens: number) => void, private readonly source: string | null = null) {}
+    private readonly onUsage?: (tokens: number) => void, private readonly source: string | null = null) {
+    this.context = new ContextUsageWriter(evidenceDir);
+  }
   started(value: unknown): void {
     if (!record(value) || value.type !== "thread.started" || typeof value.thread_id !== "string" || !uuid.test(value.thread_id)) return;
     if (this.id !== null) return;
@@ -74,7 +78,10 @@ export class CodexLiveObserver {
             if (line.length > 2*1024*1024) continue;
             let event: unknown;
             try { event = JSON.parse(line); } catch { continue; }
-            if (!record(event) || event.type !== "event_msg" || !record(event.payload) || event.payload.type !== "token_count" || !record(event.payload.info) || !record(event.payload.info.total_token_usage)) continue;
+            if (!record(event) || event.type !== "event_msg" || !record(event.payload) || event.payload.type !== "token_count" || !record(event.payload.info)) continue;
+            // Orca #644 round eight: the latest request's input (cached input is inside it), never the cumulative total.
+            if (record(event.payload.info.last_token_usage)) this.context.observe(event.payload.info.last_token_usage.input_tokens);
+            if (!record(event.payload.info.total_token_usage)) continue;
             const total = event.payload.info.total_token_usage.total_tokens;
             if (typeof total !== "number" || !Number.isSafeInteger(total) || total <= this.tokens) continue;
             this.tokens = total;

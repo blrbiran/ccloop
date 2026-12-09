@@ -9,6 +9,8 @@ import { causeDetail } from "../failureCause.js";
 import { effectiveIdleTimeoutMs, IdleWatch, ompToolRow, type IdleSnapshotV1 } from "../idleWatch.js";
 import { attachOutcomeStream, CappedLineFile, jsonLine, LineSplitter, ObservedTranscriptFile, STDOUT_HARD_LIMIT } from "../streamLines.js";
 import { OmpStream, type OmpStreamPurpose } from "./ompStream.js";
+import { assistantUsage } from "./ompProtocol.js";
+import { ContextUsageWriter } from "../contextUsage.js";
 import { ompSkillsPromptBlock } from "./ompSkills.js";
 import { ompPhaseTools, phaseSystemPrompt, type OmpPhase } from "./phasePrompt.js";
 
@@ -155,6 +157,16 @@ export async function runOmpPhase(
   });
 }
 
+/** Orca #644 round eight: input + cacheRead + cacheWrite of an assistant message_end; any other row, or unreadable usage, is skipped. */
+export function ompContextTokens(row: unknown, context: ContextUsageWriter): void {
+  if (row === null || typeof row !== "object" || Array.isArray(row)) return;
+  const { type, message } = row as { type?: unknown; message?: unknown };
+  if (type !== "message_end" || message === null || typeof message !== "object" || Array.isArray(message) || (message as { role?: unknown }).role !== "assistant") return;
+  let usage: ReturnType<typeof assistantUsage>;
+  try { usage = assistantUsage(message as Record<string, unknown>); } catch { return; }
+  context.observe(usage.input + usage.cacheRead + usage.cacheWrite);
+}
+
 export async function runOmpProcess(config: MaterializedAgentConfigV1, input: OmpProcessInput): Promise<OmpPhaseOutcome> {
   const { args, evidenceDir } = input;
   const eventsPath = join(evidenceDir, "events.jsonl");
@@ -218,8 +230,11 @@ export async function runOmpProcess(config: MaterializedAgentConfigV1, input: Om
     // Activity watchdog (spec 2026-10-21 §2.2 omp): stdout/stderr bytes are activity; tool executions suspend the clock.
     const watch = new IdleWatch(effectiveIdleTimeoutMs(config.installation), () => { idle = watch.snapshot(); stop("stalled"); }, input.idleLedger);
     let observed: number | null = null;
+    // Orca #644 round eight: a phase's context occupancy, from each assistant message_end (a single call writes none).
+    const context = input.purpose.phase === "single-call" ? null : new ContextUsageWriter(evidenceDir);
     const splitter = new LineSplitter((line) => {
       const parsed = jsonLine(line); stream.push(parsed); if (parsed.kind === "row") ompToolRow(parsed.row, watch);
+      if (context !== null && parsed.kind === "row") ompContextTokens(parsed.row, context);
       // Orca #369 (a) (spec 2026-11-18 §3.3): a phase ends on a refusal that no retry would pass; the single call is unchanged.
       // Review fixes (spec §6, C1): not at the refusal itself -- at a terminal agent_end, or when the grace window runs out
       // with no continuation row in between.

@@ -2,7 +2,8 @@
 // the Orca repository: the claude phase runner reads claude's `--output-format stream-json` line by line. This
 // module holds the parts that need no process: the usage measure (moved here unchanged from the runner), the line
 // splitter, and the observation of usage streamed before a phase ends.
-import { closeSync, openSync, renameSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, renameSync, writeFileSync, writeSync } from "node:fs";
+import { basename, dirname } from "node:path";
 
 const USAGE_FIELDS = ["input_tokens", "inputTokens", "output_tokens", "outputTokens"];
 // Orca paid claude round (2026-09-27), human ruling on its findings ("B1–B3 按你推荐"): claude's input_tokens leaves
@@ -257,6 +258,42 @@ function requestParts(usage) {
   const parts = { input: usage.input_tokens, output: usage.output_tokens, cacheRead: usage.cache_read_input_tokens, cacheWrite: usage.cache_creation_input_tokens };
   return Object.values(parts).every((count) => Number.isSafeInteger(count) && count >= 0) ? parts : null;
 }
+
+/**
+ * Orca #644 round eight (Orca spec 2026-12-09-context-observation-and-handoff-delivery-design.md §2.2, §4 finding 8): the
+ * call's context occupancy, written to `path` (src/runtime/contextUsage.ts contextUsagePath; this runner is its only writer). Each main-agent
+ * request counts once, by its message id, from its message_start: input_tokens + cache_read_input_tokens +
+ * cache_creation_input_tokens. A subagent's stream (`parent_tool_use_id` set) and a usage that reports more than one
+ * iteration (no per-request split) are skipped. The document is the one src/runtime/contextUsage.ts writes for codex and omp.
+ */
+export function createContextUsageWriter(path) {
+  const seen = new Set();
+  const callId = basename(path, ".json").split(".").pop();
+  let last = 0, peak = 0, revision = 0;
+  return {
+    observe(event) {
+      const inner = event && event.type === "stream_event" ? event.event : null;
+      if (!inner || typeof inner !== "object" || inner.type !== "message_start") return;
+      if (typeof event.parent_tool_use_id === "string") return;
+      const message = inner.message;
+      if (!message || typeof message.id !== "string" || seen.has(message.id) || !message.usage || typeof message.usage !== "object") return;
+      seen.add(message.id);
+      const usage = message.usage;
+      if (Array.isArray(usage.iterations) && usage.iterations.length > 1) return;
+      const parts = [usage.input_tokens, usage.cache_read_input_tokens ?? 0, usage.cache_creation_input_tokens ?? 0];
+      if (!parts.every((count) => Number.isSafeInteger(count) && count >= 0)) return;
+      const contextTokens = parts[0] + parts[1] + parts[2];
+      if (!Number.isSafeInteger(contextTokens) || contextTokens <= 0 || contextTokens === last) return;
+      last = contextTokens; peak = Math.max(peak, contextTokens); revision += 1;
+      const temporary = `${path}.tmp-${process.pid}`;
+      mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+      writeFileSync(temporary, JSON.stringify({ schema: CONTEXT_USAGE_SCHEMA, callId, contextTokens, peak, revision, measure: CONTEXT_USAGE_SCHEMA, observedAt: new Date().toISOString() }), { mode: 0o600 });
+      renameSync(temporary, path);
+    },
+  };
+}
+
+export const CONTEXT_USAGE_SCHEMA = "ccloop-context-usage-v1";
 
 /** Temp file in the same directory, then rename: a reader sees the previous version or this one, never half. */
 export function writeObservation(path, snapshot) {

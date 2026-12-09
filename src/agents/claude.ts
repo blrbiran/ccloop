@@ -63,6 +63,9 @@ export const claudeDescriptor: AgentDescriptor = {
     return {
       usageObservation: "phase-end",
       budgetEnforcement: "soft",
+      // Orca #644 round eight: loop phases write context-usage.json per call and collect reports it, but this stays
+      // "unavailable" until a person names the criteria that pin it (tests/control/singleCallCapability.test.ts C1,
+      // tests/agents/registry.test.ts) for rewrite (ccloop Rule 15).
       contextObservation: "unavailable",
       handoffControl: "durable",
       handoffExecution: "mechanical-in-run-v1",

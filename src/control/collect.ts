@@ -14,6 +14,7 @@ import { readAcceptedOptional } from "./store.js";
 import { readToolRulesReport } from "./toolRulesReport.js";
 import { ATTEMPT, CALL, PHASE, listTranscripts, realDirectories, type TranscriptEntryV1 } from "./transcripts.js";
 import { observedUsageLowerBound } from "./usageLowerBound.js";
+import { contextUsageOf, type ContextUsageV1 } from "./contextUsage.js";
 import { lstat, readdir } from "node:fs/promises";
 import { readCleanupFailure, sessionRemains, type LiveUsage } from "../runtime/codex/liveUsage.js";
 import { existsSync } from "node:fs";
@@ -89,6 +90,8 @@ export interface CollectionV1 {
   usageLowerBound?: { tokens: number };
   /** Current Codex response observation only; never a ledger event or settled usage. */
   liveUsage?: LiveUsage;
+  /** Orca #644 round eight: the loop phases' context occupancy; present iff a call left a context-usage.json. Advisory. */
+  contextUsage?: ContextUsageV1;
   /**
    * Multi-repo runs (spec 2026-10-24-multi-dir-projects §11.6): one entry per extra repository, contract order, present
    * iff the contract has additionalRepos. changedPaths is ccloop's own observation of the current attempt (§11.3), [] before
@@ -338,6 +341,7 @@ export async function collectExecution(input: StartEnvelopeV3, afterSeq: number)
   const transcripts = await listTranscripts(input.work.sourceDir, runFinal);
   const usageLowerBound = await observedUsageLowerBound(input.work.sourceDir);
   const liveUsage = await currentCodexUsage(input, progress);
+  const contextUsage = input.work.kind === "loop" ? await contextUsageOf(input.work.sourceDir) : null;
   const extraKeys = input.work.kind === "loop" ? input.work.contract.context.additionalRepos?.map((repo) => repo.key) : undefined;
   // Evaluated after progressOf, which has checked the loop state's currentAttempt.
   const dirs = extraKeys === undefined ? undefined : await dirsOf(input.work.sourceDir, extraKeys, loopState === null ? null : loopState.state);
@@ -370,6 +374,7 @@ export async function collectExecution(input: StartEnvelopeV3, afterSeq: number)
     ...(transcripts.length === 0 ? {} : { transcripts }),
     ...(usageLowerBound === null ? {} : { usageLowerBound: { tokens: usageLowerBound } }),
     ...(liveUsage === undefined ? {} : { liveUsage }),
+    ...(contextUsage === null ? {} : { contextUsage }),
     ...(dirs === undefined ? {} : { dirs }),
     ...(handoffFiles === undefined ? {} : { handoffFiles }),
     ...(liveNotes === undefined ? {} : { liveNotes }),

@@ -19,6 +19,7 @@ import { effectiveIdleTimeoutMs, IdleWatch, lineFeeder, type IdleSnapshotV1 } fr
 import { transcriptTruncatedAt as transcriptTruncatedAtOf } from "../streamLines.js";
 import { phaseLimitMs, runWithTransientRetry, TRANSIENT_RETRY_DELAYS_MS, tryContext, type TryObservation } from "../transientRetry.js";
 import { claudeToolRuleArgs, claudeToolRuleRows, type ToolRulesV1 } from "../toolRules.js";
+import { contextUsagePath } from "../contextUsage.js";
 
 // Orca agent selection (2026-09-26), spec §4.7: the claude adapter that ccloop control can run. Its process
 // handling follows runCodexPhase: the phase runner is the leader of its own process group (the claude CLI
@@ -284,6 +285,8 @@ export class ClaudeAgentAdapter implements RuntimeAdapter {
       // A single call is never retried here (its caller owns retries); since Orca spec 2026-11-06 quota probe §4 step 2 it
       // records its signals too, so its failure is classified as a phase's is (singleCall, singleCallCauseOf).
       CCLOOP_CLAUDE_SIGNALS_PATH: join(evidenceDir, SIGNALS_FILE),
+      // Orca #644 round eight: a phase's context occupancy; a single call writes none.
+      ...(phase === "single-call" ? {} : { CCLOOP_CLAUDE_CONTEXT_USAGE_PATH: contextUsagePath(evidenceDir) }),
     };
     if (installation.configDir !== null) env.CLAUDE_CONFIG_DIR = installation.configDir;
     await new Promise<void>((resolve) => {

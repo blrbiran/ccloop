@@ -2,7 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import { appendFileSync, existsSync, renameSync, writeFileSync } from "node:fs";
 import { Socket } from "node:net";
 import { promisify } from "node:util";
-import { buildModelUsage, buildUsageEvidence, createLineSplitter, createTranscriptWriter, createUsageObserver, writeObservation } from "./claude-stream.mjs";
+import { buildModelUsage, buildUsageEvidence, createContextUsageWriter, createLineSplitter, createTranscriptWriter, createUsageObserver, writeObservation } from "./claude-stream.mjs";
 
 // scripts/ is shipped alongside dist/src/: source and packaged runners share the runtime metadata bound.
 import { boundedTaskResult } from "../dist/src/runtime/taskResult.js";
@@ -422,10 +422,11 @@ function readArgvEnv(name, fallback, requireCommand) {
 // CLI, and everything it starts, gets the rest of the environment unchanged but never these two, so a runner nested
 // under it resolves its own `claude` instead of inheriting the outer installation.
 // Orca claude stream usage (2026-09-27): so is the observation path the adapter hands this runner.
+// Orca #644 round eight: and the context usage path.
 function claudeEnv() {
   // Crash resume (2026-10-02): CCLOOP_CLAUDE_SPAWN_RETRY_DELAY_MS is this runner's own input too.
   // Crash resume (2026-10-02), spec §3.1: so are CCLOOP_PARENT_WATCH_FD and CCLOOP_PARENT_GONE_GRACE_MS.
-  const { CCLOOP_CLAUDE_COMMAND: _command, CCLOOP_CLAUDE_EXTRA_ARGS: _extraArgs, CCLOOP_CLAUDE_OBSERVED_USAGE_PATH: _observedUsagePath, CCLOOP_CLAUDE_SIGNALS_PATH: _signalsPath, CCLOOP_CLAUDE_ACTIVITY_FD: _activityFd, CCLOOP_CLAUDE_SPAWN_RETRY_DELAY_MS: _spawnRetryDelay, CCLOOP_PARENT_WATCH_FD: _parentWatchFd, CCLOOP_PARENT_GONE_GRACE_MS: _parentGoneGrace, CCLOOP_CLAUDE_TEST_LIFECYCLE_PATH: _testLifecyclePath, CCLOOP_CLAUDE_TEST_MAIN_CLAIM_GATE: _testMainClaimGate, ...env } = process.env;
+  const { CCLOOP_CLAUDE_COMMAND: _command, CCLOOP_CLAUDE_EXTRA_ARGS: _extraArgs, CCLOOP_CLAUDE_OBSERVED_USAGE_PATH: _observedUsagePath, CCLOOP_CLAUDE_CONTEXT_USAGE_PATH: _contextUsagePath, CCLOOP_CLAUDE_SIGNALS_PATH: _signalsPath, CCLOOP_CLAUDE_ACTIVITY_FD: _activityFd, CCLOOP_CLAUDE_SPAWN_RETRY_DELAY_MS: _spawnRetryDelay, CCLOOP_PARENT_WATCH_FD: _parentWatchFd, CCLOOP_PARENT_GONE_GRACE_MS: _parentGoneGrace, CCLOOP_CLAUDE_TEST_LIFECYCLE_PATH: _testLifecyclePath, CCLOOP_CLAUDE_TEST_MAIN_CLAIM_GATE: _testMainClaimGate, ...env } = process.env;
   return env;
 }
 
@@ -673,6 +674,9 @@ async function runClaude(request, claudeCommand, extraArgs) {
   child.on("exit", (code, signal) => recordTestLifecycle({ event: "inner-exit", code, signal }));
   const observationPath = process.env.CCLOOP_CLAUDE_OBSERVED_USAGE_PATH;
   const observer = createUsageObserver();
+  // Orca #644 round eight: phases only; the adapter names no path for a single call.
+  const contextPath = process.env.CCLOOP_CLAUDE_CONTEXT_USAGE_PATH;
+  const context = contextPath ? createContextUsageWriter(contextPath) : null;
   const signals = createSignalsRecorder(process.env.CCLOOP_CLAUDE_SIGNALS_PATH);
   const activity = createActivityReporter();
   // Live transcript (Orca spec 2026-10-23 §10.2.1): the adapter names the call's transcript.jsonl for phases and single calls.
@@ -695,6 +699,9 @@ async function runClaude(request, claudeCommand, extraArgs) {
     // fake reaches this runner through ClaudeAgentAdapter with the same bare line. ***
     if (event && typeof event === "object" && !Array.isArray(event) && Object.prototype.hasOwnProperty.call(event, "structured_output")) {
       fallbackEnvelope = event;
+    }
+    if (context !== null) {
+      try { context.observe(event); } catch (error) { process.stderr.write(`claude-runner: context usage not written: ${String(error)}\n`); }
     }
     if (observer.observe(event)) {
       const snapshot = observer.snapshot();
