@@ -15,6 +15,7 @@ import { createLiveCeilingWatch, readLiveCeilingOptional, writeLiveCeiling } fro
 import { liveNoteInbox } from "./liveNotes.js";
 import type { LiveCeiling } from "../budget/liveCeiling.js";
 import { existsSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { recordAttemptEnd } from "./attemptRecord.js";
 import { prepareContinuationContract, readAllowanceContinuation } from "./materialize.js";
 import {
@@ -191,7 +192,34 @@ export function liveNotesFor(envelope: StartEnvelopeV3): { liveNotes?: ReturnTyp
   return envelope.mode === undefined ? { liveNotes: liveNoteInbox(envelope.work.sourceDir) } : {};
 }
 
-export async function runControlWorker(argv: string[]): Promise<void> {
+/**
+ * Orca #644 R9-1: the source directory a worker was started for, as a device and inode, or null once it is gone. The
+ * handoff-request watcher compares it on every poll: a removed directory read as "no request yet" forever (34 workers were
+ * found polling removed test roots for up to six days), and a directory replaced at the same path is not this run's.
+ */
+async function sourceDirIdentity(sourceDir: string): Promise<string | null> {
+  try {
+    const found = await stat(sourceDir);
+    return `${found.dev}:${found.ino}`;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
+    throw error;
+  }
+}
+
+export interface ControlWorkerOptions {
+  /**
+   * Called once when the worker first finds its source directory gone or no longer the one it started in; the run is
+   * then stopped. The process entry point uses it to bound the exit: a phase that does not answer its abort cannot keep it alive.
+   */
+  onSourceGone?: () => void;
+}
+
+/** How long a worker whose source directory went away may take to unwind before its process exits anyway. */
+export const SOURCE_GONE_EXIT_GRACE_MS = 1_500;
+
+export async function runControlWorker(argv: string[], options: ControlWorkerOptions = {}): Promise<void> {
   const sourceDir = flag(argv, "--source-dir");
   const executionId = flag(argv, "--execution-id");
   const nonce = flag(argv, "--nonce");
@@ -204,6 +232,7 @@ export async function runControlWorker(argv: string[]): Promise<void> {
     startedAt,
   });
   if (!claimed) throw new Error("control-worker-claim-lost");
+  const sourceIdentity = await sourceDirIdentity(sourceDir);
   await testCrashPoint("worker-claimed");
 
   let sealed = false;
@@ -212,6 +241,16 @@ export async function runControlWorker(argv: string[]): Promise<void> {
   // Only the settle paths stopped it before, and a run that threw left the worker polling (a deleted source directory
   // reads as "no request yet") and alive forever.
   let stopWatcher = (): void => undefined;
+  // Orca #644 R9-1: set when the source directory went away; nothing more is written there (it may be someone else's).
+  let sourceGone = false;
+  // Checked again before each of the worker's own writes into the source directory: the run can settle a phase between
+  // two watcher polls, and its usage write would land in a directory that replaced this one (measured: it did).
+  const assertSourceOurs = async (): Promise<void> => {
+    if (!sourceGone && await sourceDirIdentity(sourceDir) === sourceIdentity) return;
+    if (!sourceGone) options.onSourceGone?.();
+    sourceGone = true;
+    throw new Error("control-source-dir-gone");
+  };
   try {
     const envelope = parseControlRequest("accept", await readJson(sourceDir, "envelope.json")) as StartEnvelopeV3;
     // Agent selection (2026-09-26), spec §4.6: accept sealed the materialized agent config; re-check it with the
@@ -257,6 +296,7 @@ export async function runControlWorker(argv: string[]): Promise<void> {
     let watcherError: unknown = null;
     const watcher = (async () => {
       while (!watcherStopped && observedRequest === null) {
+        await assertSourceOurs();
         const next = await readHandoffRequestOptional(sourceDir);
         if (next !== null) {
           armRequest(next);
@@ -274,6 +314,7 @@ export async function runControlWorker(argv: string[]): Promise<void> {
       clearTimeout(deadlineTimer);
     };
     const onProcessRegistered = async (registration: { pid: number; pgid: number; startedAt: string; phase: string }): Promise<void> => {
+      await assertSourceOurs();
       await registerProcess(sourceDir, registration);
       const request = await readHandoffRequestOptional(sourceDir);
       if (request !== null) {
@@ -343,11 +384,13 @@ export async function runControlWorker(argv: string[]): Promise<void> {
       phaseSignal: phaseAbort.signal,
       onProcessRegistered,
       onRecoveryAttemptEntered: async ({attempt}) => {
+        await assertSourceOurs();
         // A count-only, pre-provider fact. Verification usage remains a separate measured observation.
         await appendUsageObservation(sourceDir,{runId:envelope.claim.runId,generation:envelope.claim.generation,bucket:"work",observationId:`saved-result-attempt-${attempt}`,
           threadTotalTokens:0,elapsedMs:0,attempts:attempt,sessions:1,evidence:{kind:"saved-result-attempt-entry-v1",runId:envelope.claim.runId,generation:envelope.claim.generation,attempt,providerEntered:false}});
       },
       onSetupEnded: async ({ attempt, elapsedMs, outcome }) => {
+        await assertSourceOurs();
         // Task setup commands (spec 2026-11-04 §4.4; fix round 2 ruling): every setup that ran is observed -- zero tokens
         // (setup makes no provider call) and its measured time -- also when it ends the attempt before any phase settles,
         // so a setup failure or a handoff during setup never leaves the run's work usage unknown. The thread
@@ -359,6 +402,7 @@ export async function runControlWorker(argv: string[]): Promise<void> {
           phase: "setup" });
       },
       onPhaseSettled: async (observation) => {
+        await assertSourceOurs();
         if (observation.completedWithResult) await recordCompletedPhase(sourceDir);
         if (observation.tokenUsage === null) usageKnown = false;
         let byModel: ModelUsageV1[] | undefined;
@@ -391,6 +435,7 @@ export async function runControlWorker(argv: string[]): Promise<void> {
         await watcher;
         await liveCeilingWatch?.stop();
         if (watcherError !== null) throw watcherError;
+        await assertSourceOurs();
         const request = observedRequest ?? await readHandoffRequestOptional(sourceDir);
         if (request === null && !isTerminalRunStatus(runState.status)) {
           throw new Error("control-handoff-request-required");
@@ -466,17 +511,20 @@ export async function runControlWorker(argv: string[]): Promise<void> {
       },
     });
   } catch (error) {
+    if (sourceGone) throw new Error("control-source-dir-gone");
     await recordWorkerError(sourceDir, error).catch(() => undefined);
     throw error;
   } finally {
     stopWatcher();
     await liveCeilingWatch?.stop();
-    if (!sealed) await sealAcceptedWorker(sourceDir, executionId, nonce);
+    if (!sealed && !sourceGone) await sealAcceptedWorker(sourceDir, executionId, nonce);
   }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  void runControlWorker(process.argv.slice(2)).catch((error) => {
+  void runControlWorker(process.argv.slice(2), {
+    onSourceGone: () => { setTimeout(() => process.exit(1), SOURCE_GONE_EXIT_GRACE_MS).unref(); },
+  }).catch((error) => {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;
   });
