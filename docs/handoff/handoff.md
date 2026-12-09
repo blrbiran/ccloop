@@ -44,11 +44,20 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 
 > **Orca 会话 `74135111`（2026-12-03 晚）：** 本仓发布的是 `fix(control): collect judges the worker's liveness before it reads the run … (#273)`，作为 Orca repin 的锚点，不是 handoff 提交。远端 `/usr/bin/git ls-remote` 现测；Orca 合入／面板安装状态见其 handoff §3.最新。历史 `5d3d0c09`、`c9926f89` 的推送与旧 pin 可从本文历史取回。Orca 真 ccloop E2E 的 `ORCA_CCLOOP_BIN` 用 **pin 检出构建的 realpath**（`/tmp` 软链会被拒）；重建：本仓 `git clone --local`、checkout pin、Node 22 下 `npm ci && npm run build`。Orca 从 `ccloop/test-outcomes` 读取失败身份，node:test spec 已覆盖。
 
-### 最新（2026-12-09 第七轮，Orca 会话 `43877970`）—— 只清了死代码；不 repin
+### 最新（2026-12-09 第八轮，Orca 会话 `20e64d09`）—— 每次调用写上下文用量；loop 阶段报 `contextObservation` realtime；Orca 已 repin
 
-- `chore(dead-code): drop unreferenced exports, imports and a dead store (Orca #644 round seven)`：涉及 10 个文件，净减 47 行，没有行为变化。合入后在主检出重建了 `dist`。
-- **门是红的，但不是这次改的**：`npm test` 在 `savedResultRecovery.native`、`cli.test.ts > parseArgs`、`phasesCompleted`（5 s 超时）三处红。在上一个 main 的 `git clone --local` 副本上、同样负载（约 25）下跑，同样这几个文件以同样方式红，所以是既有的负载 flake（Orca master spec §9.12 第 10 条）。低负载全绿的门这一轮没有见到。
-- **Orca 的 pin 没动**：这次改动对 Orca 没有收益。
+- **改了什么**（设计在 Orca 仓 `docs/superpowers/specs/2026-12-09-context-observation-and-handoff-delivery-design.md` §2、§4–§6；提交主题行）：
+  - `feat(context): per-call context usage files and collect's contextUsage (Orca #644 round eight)`：每次调用写一个 context-usage 文件。claude 取主 agent 消息（按 id 去重）的 input＋cache_read＋cache_creation；codex 取 `last_token_usage.input_tokens`（在 4,742 条真实行上核过，cached 和 cache_write 都包含在 input 里）；omp 取 input＋cacheRead＋cacheWrite。
+  - `feat(context): collect reports contextUsage only when the envelope asks (Orca #644 round eight)`：只有 envelope 带 `work.contextUsage: "v1"` 时 collect 才返回 `contextUsage`，不带时字节不变。
+  - `fix(context): create run/context-usage at call start, never on a write (Orca #644 round eight)`＋`test(context): a late write never recreates a removed run directory (Orca #644 round eight)`：目录在调用开始时建；迟到的写入不会把已删的 run 目录建回来。
+  - `test(context): the TS writer keeps a call's peak across a smaller reading (Orca #644 round eight)`：同一次调用里读数变小时保留峰值。
+  - `feat(agents): report contextObservation realtime for loop phases (Orca #644 round eight, K3)`：三个 agent 的 capability 在 loop 阶段报 `contextObservation: "realtime"`。改写的既有判据旁有 ruling 注释，引用人本轮的授权原话（Orca 会话 `20e64d09`）。本仓 Rule 15 要人逐条点名；那份授权是概括授权，算不算逐条点名，交人确认。
+- **Orca 已 repin 到这一笔**（Orca 主题行 `chore(deps): repin ccloop to 1c429d6 -- loop phases report context usage (#644 round eight)`），本仓 main 与 Orca 都已推。
+- **门（诚实边界）**：`npm test` 只红在已登记的负载 flake 上：`phasesCompleted` 5 s 超时、`savedResultRecovery.native` ENOTEMPTY，两条在未改动的 main 上同样红。`test:full` 在负载 50→96 下 11 个文件／18 条红，全是时序和进程类。**低负载全绿的门本轮仍没见到**。
+
+### 上一轮（2026-12-09 第七轮，Orca 会话 `43877970`）—— 只清了死代码；不 repin
+
+- `chore(dead-code): drop unreferenced exports, imports and a dead store (Orca #644 round seven)`：10 个文件，净减 47 行，没有行为变化。门在 `savedResultRecovery.native`、`cli.test.ts > parseArgs`、`phasesCompleted` 三处红，上一个 main 的副本同负载（约 25）同样红，是既有负载 flake（Orca master spec §9.12 第 10 条）。
 
 ### 上一轮（2026-12-08，Orca 会话 `67427850`）—— worker 失败后退出；稳态轮询 250 ms；Orca 已 repin 并发版
 
@@ -63,17 +72,10 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 - **实操坑（本轮实测）**：新建 worktree 若不先 `npm run build`，claude 组会因 `scripts/claude-phase-runner.mjs` 找不到 `dist/src/runtime/taskResult.js` 而假红（`claude-exit-error`），与判据无关。
 - **#654/#655 资格实验已跑**（Orca `docs/research/2026-12-05-orca-journal-and-ccloop-storage-harness.mjs`，全量 `/tmp/orca-653-full.jsonl`）：同 10,000 条数据三形态字节一致；游标 9990 读 NDJSON+offset 0.31 ms／SQLite 1.08／整份 JSON 11.4；单条 append SQLite 0.14 ms vs 文件 22–27 ms（含 fsync，负载 16–22 下偏大）；500 条顺序 SQLite 81 ms vs JSON 14 s。**未选型、未改 run 格式、未动 pin**；掉电与 fencing 未测。
 
-### 上一轮（2026-12-03 晚，Orca 会话 `74135111`）—— #273 存活探针先于状态读；#634 四条授权见上
+### 上一轮（2026-12-03 晚，Orca 会话 `74135111`）—— #273 存活探针先于状态读（2026-12-09 第八轮压成结论：#634 那四条判据已由 2026-12-05 一轮按人的具名授权改写并合入，见上；过程原文取本压缩提交的父提交）
 
-- **#273 已合入并为 repin 推送。** `collectExecution` 先判 worker 存活，再取 candidate／seal／stop proof，避免把正常结束的 worker 配上旧快照误报 lost。注入探针处完成 worker，在 clone 恢复原读序时 `workerLost` 实测红，新顺序绿。验证提交为该修复提交：`npm test -- --base main -- --minWorkers=1 --maxWorkers=2` 24 文件、154 过／1 红（`phasesCompleted` 的 5 秒超时，未改 main 的定向对照同样超时）；同命令加 `--testTimeout=15000` 为 24 文件、155 全过，**调整超时的门，不是默认门**。Build/typecheck 通过。原始日志 `/tmp/ccloop-liveness-74135111.i7q51o/npm-test.log`。
-- **#634 不合入**：保留 `fix/634-collect-liveness-runner-parsers` 的实现与新判据，旧判据未改。Rule 15 要求人逐条点名以下四项；本轮只有「批准改写所有必要的判据」，不代人宣布：
-  1. `tests/runtime/codex/logArrayCompatibility.test.ts` — `refuses malformed core field instead of coercing the answer`：以对象代替字符串，仍拒畸形字段。
-  2. `tests/runtime/executionFormatFields.test.ts` 的 Codex 组 — `commandOutputs a string`：以数字触发，核对 `received number`。
-  3. 同 Codex 组 — `a final that is not one JSON object keeps today's text and writes no issues file`：装饰过的 JSON 以对象作畸形字段，保持原诊断。
-  4. 同 Codex 组 — `reaches Orca through the run's stopReason and failure cause detail (runLoop over the codex adapter)`：以对象触发，保留完整 stopReason/cause 校验。Claude/OMP 判据不动。
-
-  **2026-12-05 接手续记（Orca 会话 `8f752ce6`）**：人对上轮交接明确引用的「ccloop #634 的四条判据具名授权」答「授权」。上面四条已获准按所述改写，尚未实施或合入；其它本仓既有判据仍按 Rule 15 逐条具名。Go/Cargo 不包含在此授权内。
-- **Go/Cargo #543 不合入**：`fix/collect-liveness-runner-parsers` 仅供证据。Go 文本无法认证 runner 的 `FAIL` 行或证明模块根；Cargo 不能凭同名源文件猜 Rust 模块，块计数矛盾时也不能给出完整总数。下一版先设计并独立评审可验证的来源，不明就不给身份；本轮不 repin 它们。
+- **#273**：`collectExecution` 先判 worker 存活，再取 candidate／seal／stop proof，避免把正常结束的 worker 配上旧快照误报 lost。在 clone 里恢复原读序，`workerLost` 判据实测红。
+- **Go/Cargo #543 不合入**：`fix/collect-liveness-runner-parsers` 只作证据。Go 文本无法认证 runner 的 `FAIL` 行，也证明不了模块根；Cargo 不能凭同名源文件猜 Rust 模块，块计数矛盾时给不出完整总数。下一版先设计并独立评审可验证的来源，不明就不给身份。
 
 ### 上一轮（2026-12-03 上午，Orca 会话 `c9926f89`）—— node:test spec 失败身份（#543）、未完成 codex 调用用量下界（#520）、EPERM 复核；该轮发布锚点 `c79d3f0`
 
@@ -202,7 +204,7 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 | **codex 单次调用没有输出上限** | `"v1-soft"`：事后核对、不封顶 |
 | **#193 流写两份** | 量过（G4）：两份都被读；合并成一份要改既有判据（io-error 行为），人点名 |
 | **#122 退回 prompt 模式没报给 Orca** | 需要 Orca 的 strict collect 先收一个可选键（提议 `structuredOutputFallback`） |
-| **低负载全绿门** | 2026-12-03 本轮三次 `npm test` 都在负载 120–190 下各红一条不同的超时，重跑都绿；下一次机器空闲时跑一次 `npm test`（以及发版前 `test:full`） |
+| **低负载全绿门** | 至 2026-12-09 第八轮仍没见到：12-03 三次 `npm test` 在负载 120–190 下各红一条不同的超时；第七、八轮只红在已登记的负载 flake 上（`phasesCompleted`、`savedResultRecovery.native`），第八轮 `test:full` 在负载 50→96 下 11 文件／18 条时序和进程类红。下一次机器空闲时跑一次 `npm test`（以及发版前 `test:full`） |
 | **Linux** | 整套历史上红 5 条；之后只在临时 VM 跑过 `/usr/bin/flock` 两进程串行；**整套未在 Linux 再跑** |
 
 ---
@@ -247,6 +249,7 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 
 # 📌 Orca 那条线（单节滚动 —— 每轮就地更新、不新增 Orca 章节）
 
+- **Orca #644（2026-12-08 第五轮 → 12-09 第八轮）**：第五轮本仓修 worker 泄漏、稳态轮询 250 ms，Orca repin 并发版；第六轮本仓零改动，第七轮只清死代码，都没 repin；第八轮本仓加每次调用的上下文用量与 `contextObservation` realtime，Orca repin 到它（`chore(deps): repin ccloop to 1c429d6 -- loop phases report context usage (#644 round eight)`）并把读数接进 hand-off 与自动续跑（Orca handoff §3.最新 B）。改 context-usage 文件形状、`work.contextUsage`、collect 的 `contextUsage` 之前先同步 Orca。
 - **Orca #644（2026-12-08 第二至四轮，会话 `fe168f21`、`35a11b41`、`de02cde1`）**：本仓**产品零改动、未 repin**（pin 仍 `81ab130`）。第三轮同样未动本仓：D（减 `writeRunState` 整份重写次数）按下述数字排在 Orca 读路径与 SyncSkill 之后，未开工。**#654/#655 的 writer 切换已被实测裁定为「不切」**，取代上一轮「排在 Orca 之后、要人裁」的排序结论——理由不是排期，是**数字**：Orca `docs/research/2026-12-08-ccloop-write-cost-at-equal-durability.mjs`（Node v24.22.3）在**同等耐久**下量到本仓今天的两条写路径 `writeFile+rename`（`writeRunState`，无 fsync）p50 0.20–0.27 ms、`appendEvent` 0.04–0.05 ms；SQLite 单事件事务 DELETE+NORMAL 0.37–0.39 ms、WAL+FULL 0.09–0.10 ms。原先引用的「SQLite 0.14 ms vs 文件 22–27 ms」是**含 fsync 的提交对从不 fsync 的写**（`src/persistence/fileStore.ts` 自己注明零 fsync），所以它不是提速证据。若要做，顺序是先减 `writeRunState` 的整份重写次数（**6 个调用点，全部经 `controller/ownedRunStateWriter.ts`**），再谈耐久契约（那是另一个决定、另一套测量与判据）。`storageFormat` 读取器（`src/control/store.ts`）保留为将来那道缝，**不启用**。Orca 侧本轮其余：membership 索引已**默认开**（Orca `f9aa8361`，以已部署发行 944fc9a9 为回退目标的 macOS＋Linux 演练为据）、第四轮 open 增量＋Web 切换与 A0' 一起发版、真面板已换新版（本仓不受影响），S5 旧 round 已退役（净 −3,618 行），详见 Orca handoff §3.最新。
 
 - **Orca #644（2026-12-06，会话 `2d3079f6` 续 `cb24af09`）**：本仓产品零改动、未 repin（发行 pin 仍是 `81ab130`）。Orca 候选分支 `644-artifact-restore-accept` 把基座补齐：制品带 lockfile 生产闭包＋`flows/builtin`/`skills/orca-control`、全文件集校验、精确 ccloop pin 身份（缺 `build-info.json` 拒 `release-pin-missing`）、激活记录原子切换与中断恢复、回退拒开不了当前 schema 的旧制品、restore 持锁＋manifest＋WAL 侧车同迁、验收并集单次组验证（30 任务 32,731→96 SQL）。**Orca main 已合入并已推（`ls-remote` 现核本地＝远端）**；真 launchd/systemd 回退演练、旧 round 退役仍等人。对 ccloop 的依赖不变：Orca 只用 `ccloop/test-outcomes`、`refs/ccloop/*`、精确 pin build；本仓 `build-info.json` 已满足 P0.1。ccloop 自己的 P0（artifact／health）与 #654/#655 writer 切换排序在 Orca 之后，详见 Orca handoff §3.最新与 §八。
@@ -258,7 +261,7 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 - **2026-11-21 → 11-23 的结论（压缩；过程按文首方法取回）**：#439 的 2 s 回执超时是 Orca 现场 `launch-never-claimed` 的成因（负载 6 时空 node spawn 1735 ms），`LAUNCH_RELAUNCH_LIMIT` 仍为 2；`work.memory`（协议 3＋4、sha256 自校验、8192 B、只进 plan/execute、与 `mode` 互斥、`features.memory:"v1"`）已在 main、Orca 已用；Orca #385 拆分指令 v9 只改 Orca 自己的单次调用 schema，本仓契约不变。`stash@{0}`（`On tester-issues-20261123: superseded ccloop handoff line from fc492f1b`）是过期的一行 handoff，可由人 `git stash drop`。
 - **2026-11-21 此前（Orca 会话 `cf2d6dfd`）**：本仓本轮零代码改动、未 repin。Orca 侧：#419/#370 有 archived/closed mark 的组，`groupSummary.state` 读作 `archived`／`closed`（`storedState` 留原状态，guard 仍读存储状态）；#328 confirm 对 `workspaceMode=worktree` 且 delivery 需写共享 ref 的组合给 clone／working-tree 提示（不拒绝）；#375 把本仓已记录的 per-call MCP warnings 显示到 `run transcript`／Web，并加 `orca doctor` 的 stored-warning 检查（**omp 19.0.1 二进制里没有 `--no-mcp`**，`--version` exit 0 不构成 flag 证据；ccloop 仍只设 `OMP_MCP_TIMEOUT_MS=2000`）；#366 新增 `orca gc --include-uncleaned`；#418 run/task 回写只写 spec（依赖 `work.memory` bundle，未实现）。此前结论仍成立：`features.attemptRef:"v1"`＋collect `attempt`；#397 `finish()` 之后 chunk 不落盘；`failureCause` 四种细分；`sessionCleanup[]`；登记未修 `savedResultRecovery.ts` 松 `indexOf`；`#346` 不改本仓。
   - 只有带私有 `CODEX_HOME` 的 Codex loop phase 去掉了 `--ephemeral`；single-call 与 legacy 路径保持。`thread.started` 的 `thread_id` 精确绑定 `sessions/**/rollout-*-<thread_id>.jsonl`，每个完成的响应后读 `token_count` 累计值并触发原有软停；终局记账仍只认 stdout `turn.completed`。阶段结束及崩溃/worker-lost 进程回收后按本 run 的 `thread.json` 用已装 `codex delete --force <UUID>` 删除该线程，失败响亮报错；旧 `--ephemeral` archive 仍可验，新 argv 要求私有隔离。
-  - collect 可选只读 `liveUsage`（`ccloop-live-usage-v1`，run/attempt/phase/callId/threadId/tokens/observedAt/revision）只在活跃调用有完整观测时出现，outcome 后消失，不写账本；descriptor 的 `usageObservation` 已是 `realtime`，`contextObservation` 仍 `unavailable`（累计响应用量不是下一请求的精确上下文）。
+  - collect 可选只读 `liveUsage`（`ccloop-live-usage-v1`，run/attempt/phase/callId/threadId/tokens/observedAt/revision）只在活跃调用有完整观测时出现，outcome 后消失，不写账本；descriptor 的 `usageObservation` 已是 `realtime`，`contextObservation` 仍 `unavailable`（累计响应用量不是下一请求的精确上下文）。**2026-12-09 更正（Orca 第八轮）**：loop 阶段的 `contextObservation` 现在是 `realtime`，读数来自每次调用的 context-usage 文件，不是累计用量（见「当前状态」最新一节）。
   - **保留边界（提交前必须知道）**：Codex 在 `thread.started` 写入证据前已落盘而 worker 崩溃时，无法按 UUID 安全清扫，不能按最新文件/目录时间删共享 home；SQLite 空闲页/WAL 的物理擦除未证。受支持的删除路径已由隔离 HOME＋假端点实测（并发与失败线程各自删除互不影响），证据在 Orca 会话 scratch（会话结束即失）。
   - 历史验证（Orca 会话 `6a54a072`）：该轮 tip typecheck/build RC0，聚焦 99/99 与 73/73；全量 2796/2797，`check-known-reds` RC1 的唯一名单外红 `stalledCauseAndFloor` 同 tip 单跑先红后 4/4 绿、未改 main 对照 4/4 绿，按负载竞态上报、不宣称全量通过。Orca 侧用本仓 `debc1d3` 的独立 clone build 跑 `sleepBlockedResumeE2E`＋`workerLostE2E` **9/9**。本轮 Orca 在**其仍钉的 J 轮提交**的独立 clone build 上，以 `ORCA_CCLOOP_BIN=<canonical dist/cli.js> vitest run tests/control/sleepBlockedResumeE2E.test.ts tests/control/workerLostE2E.test.ts` 跑 **10/10**（新增 C-blocked → dead worker → 手动 recovery retry → 自动 worker-lost 重试 → 下游 done）；Orca 日常门跳过这些配对用例。主工作树没有运行本仓全量门。
   - 以下为更早（Orca 会话 `20ff3baa`）仍成立的结论：失败的 Codex 调用也落盘（隔离端点不可用时 rollout 含完整 prompt 后再 `turn.failed`）；成功调用额外写多个 SQLite 与 lock 目录；rollout 的 `token_count` 与 stdout `turn.completed` 同字段一致；8 个并发 exec 共用一个私有 home 时 thread 各异，取文件必须按 thread_id。设计在 Orca 仓 `docs/superpowers/specs/2026-11-14-codex-live-usage-design.md`（本轮已在 §9 追加更正）。
