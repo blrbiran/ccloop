@@ -19,7 +19,7 @@ import { effectiveIdleTimeoutMs, IdleWatch, lineFeeder, type IdleSnapshotV1 } fr
 import { transcriptTruncatedAt as transcriptTruncatedAtOf } from "../streamLines.js";
 import { phaseLimitMs, runWithTransientRetry, TRANSIENT_RETRY_DELAYS_MS, tryContext, type TryObservation } from "../transientRetry.js";
 import { claudeToolRuleArgs, claudeToolRuleRows, type ToolRulesV1 } from "../toolRules.js";
-import { contextUsagePath } from "../contextUsage.js";
+import { contextUsagePath, prepareContextUsageDir } from "../contextUsage.js";
 
 // Orca agent selection (2026-09-26), spec §4.7: the claude adapter that ccloop control can run. Its process
 // handling follows runCodexPhase: the phase runner is the leader of its own process group (the claude CLI
@@ -274,6 +274,8 @@ export class ClaudeAgentAdapter implements RuntimeAdapter {
     if (timeout <= 0) { result.reason = "timeout"; return persist(); }
     // Pre-create the raw logs with private permissions; the streams append to them.
     await save("stdout.json", ""); await save("stderr.log", ""); await save("transcript.jsonl", ""); logsCreated = true;
+    // Orca #644 round eight: the runner writes a phase's context usage into this directory and never creates it.
+    if (phase !== "single-call") prepareContextUsageDir(evidenceDir);
     // The environment is not recorded in request.json (spec M6); outcome.json names the command and arguments.
     const env: NodeJS.ProcessEnv = {
       ...process.env,

@@ -2,8 +2,8 @@
 // the Orca repository: the claude phase runner reads claude's `--output-format stream-json` line by line. This
 // module holds the parts that need no process: the usage measure (moved here unchanged from the runner), the line
 // splitter, and the observation of usage streamed before a phase ends.
-import { closeSync, mkdirSync, openSync, renameSync, writeFileSync, writeSync } from "node:fs";
-import { basename, dirname } from "node:path";
+import { closeSync, openSync, renameSync, writeFileSync, writeSync } from "node:fs";
+import { basename } from "node:path";
 
 const USAGE_FIELDS = ["input_tokens", "inputTokens", "output_tokens", "outputTokens"];
 // Orca paid claude round (2026-09-27), human ruling on its findings ("B1–B3 按你推荐"): claude's input_tokens leaves
@@ -264,7 +264,7 @@ function requestParts(usage) {
  * call's context occupancy, written to `path` (src/runtime/contextUsage.ts contextUsagePath; this runner is its only writer). Each main-agent
  * request counts once, by its message id, from its message_start: input_tokens + cache_read_input_tokens +
  * cache_creation_input_tokens. A subagent's stream (`parent_tool_use_id` set) and a usage that reports more than one
- * iteration (no per-request split) are skipped. The document is the one src/runtime/contextUsage.ts writes for codex and omp.
+ * iteration (no per-request split) are skipped. The directory is the adapter's to create (prepareContextUsageDir). The document is the one src/runtime/contextUsage.ts writes for codex and omp.
  */
 export function createContextUsageWriter(path) {
   const seen = new Set();
@@ -286,7 +286,6 @@ export function createContextUsageWriter(path) {
       if (!Number.isSafeInteger(contextTokens) || contextTokens <= 0 || contextTokens === last) return;
       last = contextTokens; peak = Math.max(peak, contextTokens); revision += 1;
       const temporary = `${path}.tmp-${process.pid}`;
-      mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
       writeFileSync(temporary, JSON.stringify({ schema: CONTEXT_USAGE_SCHEMA, callId, contextTokens, peak, revision, measure: CONTEXT_USAGE_SCHEMA, observedAt: new Date().toISOString() }), { mode: 0o600 });
       renameSync(temporary, path);
     },

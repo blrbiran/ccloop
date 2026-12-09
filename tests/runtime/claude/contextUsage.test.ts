@@ -23,6 +23,7 @@ const usage = (input: number, read: number, write: number) => ({ input_tokens: i
 async function writer() {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "ccloop-context-usage-"))); dirs.push(dir);
   const path = join(dir, "run", "context-usage", "claude.1.execute.call-abc123.json");
+  await mkdir(join(dir, "run", "context-usage"), { recursive: true });
   return { path, w: createContextUsageWriter(path), read: async () => JSON.parse(await readFile(path, "utf8")) };
 }
 

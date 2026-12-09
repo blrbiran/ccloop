@@ -25,11 +25,20 @@ export const CONTEXT_MEASURE = "ccloop-context-usage-v1";
 export type ContextUsageFileV1 = { schema: typeof CONTEXT_USAGE_SCHEMA; callId: string; contextTokens: number; peak: number;
   revision: number; measure: typeof CONTEXT_MEASURE; observedAt: string };
 
+/**
+ * Creates `<runDir>/context-usage` (not its parents) at a call's start, so no later write creates a directory: a writer
+ * that outlives its run directory's removal then fails its write instead of bringing the directory back. Best effort.
+ */
+export function prepareContextUsageDir(evidenceDir: string): void {
+  try { mkdirSync(dirname(contextUsagePath(evidenceDir)), { mode: 0o700 }); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") process.stderr.write(`ccloop: context usage directory not created: ${String(error)}\n`); }
+}
+
 export class ContextUsageWriter {
   private last = 0;
   private peak = 0;
   private revision = 0;
-  constructor(private readonly evidenceDir: string) {}
+  constructor(private readonly evidenceDir: string) { prepareContextUsageDir(evidenceDir); }
   /** One main-agent request's context tokens. A value that is not a positive safe integer, or repeats the last, changes nothing. */
   observe(contextTokens: unknown): void {
     if (typeof contextTokens !== "number" || !Number.isSafeInteger(contextTokens) || contextTokens <= 0 || contextTokens === this.last) return;
@@ -40,7 +49,6 @@ export class ContextUsageWriter {
     // Atomic publication: collect reads the previous document or this one, never half.
     const path = contextUsagePath(this.evidenceDir), tmp = `${path}.tmp`;
     try {
-      mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
       writeFileSync(tmp, JSON.stringify(usage), { mode: 0o600 });
       renameSync(tmp, path);
     } catch (error) {
