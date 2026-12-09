@@ -10,7 +10,8 @@ import { canonicalHash, canonicalJson, type LoopStartEnvelope } from "../../src/
 import { writeAccepted } from "../../src/control/store.js";
 import { STEADY_POLL_MS } from "../../src/control/steadyPoll.js";
 import { SOURCE_GONE_EXIT_GRACE_MS } from "../../src/control/worker.js";
-import { FAKE_CODEX, sealCodex } from "./agentsFixture.js";
+import { FAKE_CODEX, sealCodex, writeAgentsTable } from "./agentsFixture.js";
+import { savedRecoveryFixture } from "./savedRecoveryFixture.js";
 
 // Orca #644 R9-1 (2026-12-09): 34 ccloop workers were found alive for up to six days, each polling a test root that had
 // been removed. The handoff-request watcher read the missing source directory as "no request yet", so a worker whose run
@@ -104,5 +105,55 @@ describe("a worker whose source directory goes away exits (Orca #644 R9-1, leake
     });
     expect(outcome.exitedWithinMs, "worker still alive at the bound").not.toBeNull();
     expect(outcome).toEqual({ exitedWithinMs: outcome.exitedWithinMs, code: 1, agentAlive: false, sourceAfter: ["replacement"] });
+  });
+});
+
+// The bounded exit: a phase that never answers its abort. A crash point holds the worker in a never-ending wait (see
+// src/control/testCrashPoint.ts) after the handoff-request watcher started, so nothing unwinds; only the forced exit
+// SOURCE_GONE_EXIT_GRACE_MS after the source directory went away ends the process. The run is prepared by the real accept
+// (as savedResultRecovery.native.test.ts does), held at its own "accepted-fsynced" crash point so that it never launches;
+// the worker is then started here, as a child, so its exit code is observable.
+const CLI = resolve("src/cli.ts");
+describe("a worker stuck in a phase that ignores its abort still exits when its source directory goes away (Orca #644 R9-1)", { timeout: 90_000 }, () => {
+  it("exits with 1 after the grace, within one poll, the grace and a margin", async () => {
+    const f = await savedRecoveryFixture();
+    const fake = join(f.root, "verifier.mjs"), acceptMarker = join(f.root, "accept-held"), workerMarker = join(f.root, "worker-held");
+    await writeFile(fake, `if(process.argv.includes('--version')){console.log('9.9.9-fake');process.exit(0);}
+const x=process.argv;process.stdout.write(x.includes('mcp')?'[]\\n':x.includes('models')?'{"models":[]}\\n':'',()=>process.exit(x.includes('exec')?1:0));`);
+    const config = await sealCodex({ command: [process.execPath, fake], model: "fixture-new-verifier", sandbox: "workspace-write", budgetMode: "soft", timeoutMs: 10_000, killGraceMs: 50 });
+    f.input.claim.configHash = config.configHash; f.input.claim.agent = config.selection; f.admission.claim.configHash = config.configHash; await f.seal();
+    const table = await writeAgentsTable({ codex: config.config.installation }, f.root);
+    await rm(join(f.sourceDir, "control/accepted.json"));
+    const held = (marker: string) => ({ ...process.env, NODE_ENV: "test", CCLOOP_CONTROL_TEST_CRASH_MARKER: marker });
+    const waitFor = async (path: string) => { for (let i = 0; i < 600 && !existsSync(path); i++) await sleep(50); expect(existsSync(path), `${path} never appeared`).toBe(true); };
+    const accept = spawn(process.execPath, ["--import", "tsx", CLI, "control", "accept", "--agents", table.path],
+      { env: { ...held(acceptMarker), CCLOOP_CONTROL_TEST_CRASH_POINT: "accepted-fsynced" }, stdio: ["pipe", "ignore", "ignore"] });
+    accept.stdin.end(JSON.stringify(f.input));
+    let worker: ReturnType<typeof spawn> | undefined;
+    try {
+      await waitFor(acceptMarker);
+      accept.kill("SIGKILL");
+      const executionId = (JSON.parse(await readFile(join(f.sourceDir, "control/accepted.json"), "utf8")) as { executionId: string }).executionId;
+      worker = spawn(process.execPath, ["--import", "tsx", WORKER, "--source-dir", f.sourceDir, "--execution-id", executionId, "--nonce", "nonce-1"],
+        { env: { ...held(workerMarker), CCLOOP_CONTROL_TEST_CRASH_POINT: "saved-result-before-entry" }, stdio: "ignore" });
+      const exited = new Promise<number | null>((done) => worker!.once("exit", (code) => done(code)));
+      await waitFor(workerMarker);
+      // Held at the crash point: alive, and staying alive on its own.
+      await sleep(STEADY_POLL_MS * 2);
+      expect(alive(worker.pid!)).toBe(true);
+      const removedAt = Date.now();
+      await rm(f.sourceDir, { recursive: true, force: true });
+      // mutation: drop the forced exit from the entry point's onSourceGone -> the worker is still alive at the bound, red
+      const bound = STEADY_POLL_MS + SOURCE_GONE_EXIT_GRACE_MS + 2_000;
+      const code = await Promise.race([exited, sleep(bound).then(() => "timeout" as const)]);
+      const tookMs = Date.now() - removedAt;
+      expect(code, "worker still alive at the bound").toBe(1);
+      // At least the grace: this exit is the forced one; a crash point never unwinds.
+      expect(tookMs).toBeGreaterThanOrEqual(SOURCE_GONE_EXIT_GRACE_MS);
+    } finally {
+      accept.kill("SIGKILL");
+      worker?.kill("SIGKILL");
+      await rm(f.root, { recursive: true, force: true });
+    }
   });
 });
