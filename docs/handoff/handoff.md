@@ -44,7 +44,20 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 
 > **Orca 会话 `74135111`（2026-12-03 晚）：** 本仓发布的是 `fix(control): collect judges the worker's liveness before it reads the run … (#273)`，作为 Orca repin 的锚点，不是 handoff 提交。远端 `/usr/bin/git ls-remote` 现测；Orca 合入／面板安装状态见其 handoff §3.最新。历史 `5d3d0c09`、`c9926f89` 的推送与旧 pin 可从本文历史取回。Orca 真 ccloop E2E 的 `ORCA_CCLOOP_BIN` 用 **pin 检出构建的 realpath**（`/tmp` 软链会被拒）；重建：本仓 `git clone --local`、checkout pin、Node 22 下 `npm ci && npm run build`。Orca 从 `ccloop/test-outcomes` 读取失败身份，node:test spec 已覆盖。
 
-### 最新（2026-12-09 第八轮，Orca 会话 `20e64d09`）—— 每次调用写上下文用量；loop 阶段报 `contextObservation` realtime；Orca 已 repin
+### 最新（2026-12-09 第九轮，Orca 会话 `5a6f4859`）—— source 目录消失的 worker 自行退出；测试套件泄露守卫；`npm test` 先 build；测试构造器；Orca 已 repin
+
+- **为什么**：Orca 现场看到 34 个孤儿 `worker.js`（ppid 1，各 0.5–0.8% CPU，最老 6 天），全部来自本仓 `tests/control/taskResultFixture.ts` 的 `/private/tmp/results-task2-*`，且 source 目录都已删除。另一 agent 用 inspector 现场取证：它们加载的 `worker.js` **不含** `fix(control): a failed worker stops its handoff-request watcher and exits`（2026-12-08）——测试跑的是**过期 dist**（门不重建 dist）。人已 `pkill` 掉，现存 0。
+- **改了什么**（提交主题行）：
+  - `fix(control): a worker whose source directory goes away stops and exits (Orca #644 R9-1)`：claim 时记下 source 目录 dev:ino；watcher 每次轮询与 worker 每次自写之前比对；不一致抛 `control-source-dir-gone`、abort 当前 phase、不写 `worker-error.json`、不 seal；入口挂 1.5 s unref 强退兜住不响应 abort 的 phase。另修：目录被**换掉**时 `onPhaseSettled` 原本会把 `usage.json`/evidence 写进别人的目录。
+  - `test(control): a worker held in a phase that ignores its abort exits after the grace when its source goes away (Orca #644 R9-1)`：强退路径的判据（删掉强退 → 红）。
+  - `test(setup): a test file that leaves a live process under its roots fails and the process is killed (Orca #644 R9-1)`：从 Orca 移植的泄露守卫；`taskResultFixture` 的根用 `trackTestRoot` 登记。
+  - `fix(scripts): npm test builds dist/ before it runs tests (Orca #644 R9-1)`：约 9 个测试经 `dist/cli.js` 起真 worker，以后测的就是当前源码。
+  - `refactor(...)`（分支 `refactor/644-r9-test-builders`，已合）：`fileStore`、`runLoop.integration`、`leaseLifecycle.integration` 的重复 setup 抽成 `tests/persistence/ownerTransferFixture.ts`、`tests/controller/runLoopBuilders.ts`；用例数与断言逐字不变，构造器变异见红；测试重复率 17.9→14.8%，三文件 −1,281 行。
+- **Orca 已 repin**（Orca 主题行 `chore(deps): repin ccloop to f49f748 -- a worker whose source directory goes away exits; ccloop's gate builds dist (#644 R9-1)`；Node 22.23.4/npm 10.9.9 下 `pin-ccloop.mjs` 全部检查通过——npm 11 会改写 lock 元数据而不过「只改 ccloop」那条）。测试构造器只动测试，未再 repin。
+- **门（诚实边界）**：R9-1 分支 `npm test`（改了 `tests/setup/**` → 全套 321 文件）在负载 44–68 下 16 条红：`savedResultRecovery.native` 9 条＋`ompVerificationOnlyRecovery` 1 条，与 main 副本同负载同数（11/11）；其余 6 条单独重跑 95/95 绿（重跑，不是门）。泄露守卫整个门内未触发。构造器分支 `npm test` 203/203 绿。**低负载全绿的全套门仍没见到**。
+- **未覆盖**：`savedResultRecovery.native.test.ts` 的 finally 只杀已记 pid（本轮没改判据文件，靠 worker 自退＋守卫兜底）；`worker-claimed` crash point 时 watcher 未启动，只能靠守卫；ENOTEMPTY / "worker did not seal" 在 main 上同样出现，是既有问题未查。
+
+### 上一轮（2026-12-09 第八轮，Orca 会话 `20e64d09`）—— 每次调用写上下文用量；loop 阶段报 `contextObservation` realtime；Orca 已 repin
 
 - **改了什么**（设计在 Orca 仓 `docs/superpowers/specs/2026-12-09-context-observation-and-handoff-delivery-design.md` §2、§4–§6；提交主题行）：
   - `feat(context): per-call context usage files and collect's contextUsage (Orca #644 round eight)`：每次调用写一个 context-usage 文件。claude 取主 agent 消息（按 id 去重）的 input＋cache_read＋cache_creation；codex 取 `last_token_usage.input_tokens`（在 4,742 条真实行上核过，cached 和 cache_write 都包含在 input 里）；omp 取 input＋cacheRead＋cacheWrite。
@@ -55,9 +68,7 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 - **Orca 已 repin 到这一笔**（Orca 主题行 `chore(deps): repin ccloop to 1c429d6 -- loop phases report context usage (#644 round eight)`），本仓 main 与 Orca 都已推。
 - **门（诚实边界）**：`npm test` 只红在已登记的负载 flake 上：`phasesCompleted` 5 s 超时、`savedResultRecovery.native` ENOTEMPTY，两条在未改动的 main 上同样红。`test:full` 在负载 50→96 下 11 个文件／18 条红，全是时序和进程类。**低负载全绿的门本轮仍没见到**。
 
-### 上一轮（2026-12-09 第七轮，Orca 会话 `43877970`）—— 只清了死代码；不 repin
-
-- `chore(dead-code): drop unreferenced exports, imports and a dead store (Orca #644 round seven)`：10 个文件，净减 47 行，没有行为变化。门在 `savedResultRecovery.native`、`cli.test.ts > parseArgs`、`phasesCompleted` 三处红，上一个 main 的副本同负载（约 25）同样红，是既有负载 flake（Orca master spec §9.12 第 10 条）。
+> 第七轮（Orca 会话 `43877970`）只做了死代码清理（`chore(dead-code): drop unreferenced exports, imports and a dead store (Orca #644 round seven)`，10 文件净 −47 行，不 repin）；第九轮压成本行，原文取本压缩提交的父提交。
 
 ### 上一轮（2026-12-08，Orca 会话 `67427850`）—— worker 失败后退出；稳态轮询 250 ms；Orca 已 repin 并发版
 
