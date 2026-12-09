@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -37,6 +37,16 @@ describe("omp context usage (Orca #644 round eight)", () => {
     ompContextTokens(end(1, 500, 0), writer);
     const file = JSON.parse(await readFile(join(dir, "run", "context-usage", "omp.2.verify.call-def456.json"), "utf8"));
     expect(file).toMatchObject({ contextTokens: 501, peak: 20620, revision: 2 });
+  });
+
+  it("a write after the run directory was removed fails instead of bringing it back (a cleanup must not race the writer)", async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), "ccloop-omp-context-"))); dirs.push(dir);
+    const evidence = join(dir, "run", "omp", "1", "execute", "call-abc123");
+    await mkdir(evidence, { recursive: true });
+    const writer = new ContextUsageWriter(evidence);
+    await rm(join(dir, "run"), { recursive: true, force: true });
+    ompContextTokens(end(2, 18826, 1792), writer);
+    await expect(stat(join(dir, "run"))).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
 
