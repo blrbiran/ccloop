@@ -15,7 +15,9 @@
 //     it directly or name its file name in quotes or after a slash; if none does, the whole suite, said out loud;
 //   - package.json, package-lock.json, vitest.config.ts, tsconfig*.json and tests/setup/** select the whole suite.
 // A test that reaches a change only transitively, or through a spawned dist/ build, is not selected: test:full runs it.
-// The typecheck always runs. Zero selected files is printed as zero, never run as green. When vitest fails,
+// The build always runs first (`npm run build`: the same tsc project as `npm run typecheck`, plus emit), so a test that
+// spawns dist/ runs the source under test -- Orca #644 R9-1 (2026-12-09): tests spawning a stale dist/ ran workers from
+// before a fix and left them alive. Zero selected files is printed as zero, never run as green. When vitest fails,
 // scripts/check-known-reds.mjs reads its JSON report and says whether every red is on the known roster; the exit status
 // stays vitest's.
 import { spawnSync } from "node:child_process";
@@ -66,7 +68,9 @@ const passThrough = [];
 const vitestBin = join(root, "node_modules", ".bin", "vitest");
 // `npm test -- tests/x.test.ts` keeps meaning "run only this".
 if (passThrough.length) {
-  console.log(`test-affected: the arguments name a path or filter; running exactly: vitest run ${[...passThrough, ...vitestArgs].join(" ")}`);
+  console.log(`test-affected: the arguments name a path or filter; building, then running exactly: vitest run ${[...passThrough, ...vitestArgs].join(" ")}`);
+  const build = spawnSync("npm", ["run", "build"], { cwd: root, stdio: "inherit" });
+  if (build.status !== 0) process.exit(build.status ?? 1);
   const r = spawnSync(vitestBin, ["run", ...passThrough, ...vitestArgs], { cwd: root, stdio: "inherit" });
   process.exit(r.status ?? 1);
 }
@@ -178,13 +182,13 @@ for (const f of files) console.log(`  ${f} <- ${selection.get(f).join("; ")}`);
 const idle = changed.filter((p) => !selecting.has(p));
 if (idle.length && !full) console.log(`test-affected: changed paths that select no test: ${idle.join(", ")}`);
 console.log(files.length ? `test-affected: ${files.length} test files selected` : `test-affected: 0 test files selected (no changes against ${base} select any)`);
-console.log("test-affected: typecheck: npm run typecheck");
+console.log("test-affected: typecheck and build: npm run build (dist/ is what spawned workers run)");
 if (dryRun) process.exit(0);
 
 const uptime = (when) => console.log(`test-affected: load at ${when}: ${spawnSync("uptime", { encoding: "utf8" }).stdout?.trim() ?? "unavailable"}`);
 uptime("start");
-const typecheck = spawnSync("npm", ["run", "typecheck"], { cwd: root, stdio: "inherit" });
-let status = typecheck.status ?? 1;
+const build = spawnSync("npm", ["run", "build"], { cwd: root, stdio: "inherit" });
+let status = build.status ?? 1;
 if (files.length) {
   const report = join(mkdtempSync(join(tmpdir(), "ccloop-test-")), "vitest.json");
   const r = spawnSync(vitestBin, ["run", ...files, ...vitestArgs, "--reporter=default", "--reporter=json", `--outputFile.json=${report}`], { cwd: root, stdio: "inherit" });
