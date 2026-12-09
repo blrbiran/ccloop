@@ -84,10 +84,12 @@ describe("agent descriptors", () => {
     expect(claudeDescriptor.capabilities(config("claude", { contextWindow: 1_000_000 })).contextWindowTokens).toBe(1_000_000);
     expect(claudeDescriptor.capabilities(config("claude")).contextWindowTokens).toBe(200_000);
     // Ruling #225/#297: isolated loop phases observe responses while running; context input remains unavailable.
+    // Rewritten for Orca #644 round eight: the person granted "批准改写所有必要的判据" (2026-12-09) and ruled the same day to
+    // activate the context-observation protocol; loop phases now report context occupancy, so the loop view says realtime.
     expect(codexDescriptor.capabilities(config("codex"))).toEqual({
       usageObservation: "realtime",
       budgetEnforcement: "soft",
-      contextObservation: "unavailable",
+      contextObservation: "realtime",
       handoffControl: "durable",
       handoffExecution: "mechanical-in-run-v1",
       contextWindowTokens: null,

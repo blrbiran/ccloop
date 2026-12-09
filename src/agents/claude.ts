@@ -63,10 +63,11 @@ export const claudeDescriptor: AgentDescriptor = {
     return {
       usageObservation: "phase-end",
       budgetEnforcement: "soft",
-      // Orca #644 round eight: loop phases write context-usage.json per call and collect reports it, but this stays
-      // "unavailable" until a person names the criteria that pin it (tests/control/singleCallCapability.test.ts C1,
-      // tests/agents/registry.test.ts) for rewrite (ccloop Rule 15).
-      contextObservation: "unavailable",
+      // Orca #644 round eight (person's grant 2026-12-09, "批准改写所有必要的判据"; ruling: activate the context protocol):
+      // this view describes the loop phase (as codex's usageObservation does, ruling #225/#297), whose calls write
+      // run/context-usage and whose collect reports it on request. A single call writes none and claims nothing: its
+      // capability is singleCallExecution beside this view.
+      contextObservation: "realtime",
       handoffControl: "durable",
       handoffExecution: "mechanical-in-run-v1",
       // Spec §12 I6: only a mapping Task 0 verified is reported; "agent-default" stays unknown (null).
