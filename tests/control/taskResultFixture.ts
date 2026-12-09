@@ -6,11 +6,14 @@ import type { LoopContract } from "../../src/contract/schema.js";
 import { canonicalHash, type LoopStartEnvelope } from "../../src/control/protocol.js";
 import { writeAccepted } from "../../src/control/store.js";
 import { runControlCommand } from "../../src/control/command.js";
+import { trackTestRoot } from "../setup/leakedProcesses.js";
 const exec = promisify(execFile);
 export const report = { schema: "task-result-v1", goal: "Produce answer", completedWork: ["Wrote answer"], conclusions: ["Agent claim"], limitations: [], outputs: [{path:"answer.txt",label:"Answer"}] };
 export const verified = {approved:true,rejectCategory:"",primaryTargetPaths:["answer.txt"],failingCommand:null,safeToRetry:false,evidence:["check passed"],pauseSignals:[],stopSignals:[]};
 export async function resultFixture(privateRoot?: string) {
   const root = privateRoot ?? await realpath(await mkdtemp("/private/tmp/results-task2-"));
+  // Orca #644 R9-1: this root is outside the file's scoped TMPDIR, so the leak guard is told to watch it.
+  trackTestRoot(root);
   const repo = join(root,"repo"), sourceDir = join(root,"source");
   await mkdir(repo); await mkdir(sourceDir);
   const git = (args:string[]) => exec("/usr/bin/git",["-c","core.hooksPath=/private/tmp/opr26/safe-ccloop-hooks",...args],{cwd:repo});
