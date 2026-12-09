@@ -15,6 +15,7 @@ import type { LeaseHeartbeat } from "../../src/controller/leaseHeartbeat.js";
 import type { LoopContract } from "../../src/contract/schema.js";
 import type { RunState } from "../../src/state/types.js";
 import type { OwnerRecord, RuntimeAdapter } from "../../src/runtime/types.js";
+import { executeOnlyAdapter, spyOnKillRefusingWithEperm, withExecutionPolicy, writeLostOwnerRecord } from "./runLoopBuilders.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -471,28 +472,13 @@ describe("lease heartbeat lifecycle", () => {
     // called, which would fail every decisive assertion below. It is left at the contract's
     // generous default; that branch terminates the run in one attempt either way, so the wider
     // budget cannot let a second attempt run.
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 200,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 200,
+    });
 
-    const adapter: RuntimeAdapter = {
-      async plan() {
-        return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-      },
+    const adapter: RuntimeAdapter = executeOnlyAdapter({
       async execute(context) {
-        await writeFile(join(runDir, "owner-record.json"), JSON.stringify({
-          runId: "task-1",
-          logicalSessionId: "task-1:lost",
-          currentOwnerEpoch: 1,
-          currentProcessInstanceId: buildProcessInstanceId(),
-          lastAffirmedAt: "2026-07-23T00:00:00.000Z",
-          ownerStatus: "lost",
-          supersededByEpoch: null,
-        }, null, 2));
+        await writeLostOwnerRecord(runDir);
         // A live-pid holder (this process), so stale-recovery declines to break it: the
         // owner-transfer lock stays genuinely busy for the CAS this attempt is about to make.
         await writeFile(
@@ -502,10 +488,7 @@ describe("lease heartbeat lifecycle", () => {
         await waitForAbort(context.abortSignal);
         return null;
       },
-      async verify() {
-        throw new Error("verify should not run");
-      },
-    };
+    });
 
     const finalState = await runLoop(contract, runDir, adapter);
 
@@ -561,36 +544,18 @@ describe("lease heartbeat lifecycle", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 200,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 200,
+    });
 
-    const adapter: RuntimeAdapter = {
-      async plan() {
-        return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-      },
+    const adapter: RuntimeAdapter = executeOnlyAdapter({
       async execute(context) {
-        await writeFile(join(runDir, "owner-record.json"), JSON.stringify({
-          runId: "task-1",
-          logicalSessionId: "task-1:lost",
-          currentOwnerEpoch: 1,
-          currentProcessInstanceId: buildProcessInstanceId(),
-          lastAffirmedAt: "2026-07-23T00:00:00.000Z",
-          ownerStatus: "lost",
-          supersededByEpoch: null,
-        }, null, 2));
+        await writeLostOwnerRecord(runDir);
         await writeFile(join(runDir, ".owner-transfer.lock"), "not-json\n");
         await waitForAbort(context.abortSignal);
         return null;
       },
-      async verify() {
-        throw new Error("verify should not run");
-      },
-    };
+    });
 
     const finalState = await runLoop(contract, runDir, adapter);
 
@@ -619,28 +584,13 @@ describe("lease heartbeat lifecycle", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 200,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 200,
+    });
 
-    const adapter: RuntimeAdapter = {
-      async plan() {
-        return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-      },
+    const adapter: RuntimeAdapter = executeOnlyAdapter({
       async execute(context) {
-        await writeFile(join(runDir, "owner-record.json"), JSON.stringify({
-          runId: "task-1",
-          logicalSessionId: "task-1:lost",
-          currentOwnerEpoch: 1,
-          currentProcessInstanceId: buildProcessInstanceId(),
-          lastAffirmedAt: "2026-07-23T00:00:00.000Z",
-          ownerStatus: "lost",
-          supersededByEpoch: null,
-        }, null, 2));
+        await writeLostOwnerRecord(runDir);
         // Both are load-bearing. The marker is what sends the ownership read into recovery; the
         // unparseable lock is what makes that recovery unattributable. Either alone leaves this
         // criterion testing nothing -- without the marker recovery returns before taking the lock.
@@ -652,10 +602,7 @@ describe("lease heartbeat lifecycle", () => {
         await waitForAbort(context.abortSignal);
         return null;
       },
-      async verify() {
-        throw new Error("verify should not run");
-      },
-    };
+    });
 
     const finalState = await runLoop(contract, runDir, adapter);
 
@@ -721,13 +668,9 @@ describe("lease heartbeat lifecycle", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 200,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 200,
+    });
 
     const heldPid = process.pid;
     // Discriminated by pid: only the lock-liveness probe's own call (against this process's own
@@ -735,29 +678,11 @@ describe("lease heartbeat lifecycle", () => {
     // plain callback, not a real subprocess), so the mock's else-branch is never exercised here;
     // it returns `true` (not a real pass-through) purely to give the spy a total, non-throwing
     // implementation in case it ever is.
-    const killSpy = vi.spyOn(process, "kill").mockImplementation((pid: number) => {
-      if (pid === heldPid) {
-        const errno = new Error("operation not permitted") as NodeJS.ErrnoException;
-        errno.code = "EPERM";
-        throw errno;
-      }
-      return true;
-    });
+    const killSpy = spyOnKillRefusingWithEperm(heldPid);
 
-    const adapter: RuntimeAdapter = {
-      async plan() {
-        return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-      },
+    const adapter: RuntimeAdapter = executeOnlyAdapter({
       async execute(context) {
-        await writeFile(join(runDir, "owner-record.json"), JSON.stringify({
-          runId: "task-1",
-          logicalSessionId: "task-1:lost",
-          currentOwnerEpoch: 1,
-          currentProcessInstanceId: buildProcessInstanceId(),
-          lastAffirmedAt: "2026-07-23T00:00:00.000Z",
-          ownerStatus: "lost",
-          supersededByEpoch: null,
-        }, null, 2));
+        await writeLostOwnerRecord(runDir);
         await writeFile(
           join(runDir, ".owner-transfer.lock"),
           JSON.stringify({ holderProcessInstanceId: `pid:${heldPid}`, acquiredAt: "2026-09-23T00:00:00.000Z" }),
@@ -765,10 +690,7 @@ describe("lease heartbeat lifecycle", () => {
         await waitForAbort(context.abortSignal);
         return null;
       },
-      async verify() {
-        throw new Error("verify should not run");
-      },
-    };
+    });
 
     let finalState: RunState;
     try {
@@ -797,38 +719,16 @@ describe("lease heartbeat lifecycle", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 200,
-      },
-    };
-
-    const heldPid = process.pid;
-    const killSpy = vi.spyOn(process, "kill").mockImplementation((pid: number) => {
-      if (pid === heldPid) {
-        const errno = new Error("operation not permitted") as NodeJS.ErrnoException;
-        errno.code = "EPERM";
-        throw errno;
-      }
-      return true;
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 200,
     });
 
-    const adapter: RuntimeAdapter = {
-      async plan() {
-        return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-      },
+    const heldPid = process.pid;
+    const killSpy = spyOnKillRefusingWithEperm(heldPid);
+
+    const adapter: RuntimeAdapter = executeOnlyAdapter({
       async execute(context) {
-        await writeFile(join(runDir, "owner-record.json"), JSON.stringify({
-          runId: "task-1",
-          logicalSessionId: "task-1:lost",
-          currentOwnerEpoch: 1,
-          currentProcessInstanceId: buildProcessInstanceId(),
-          lastAffirmedAt: "2026-07-23T00:00:00.000Z",
-          ownerStatus: "lost",
-          supersededByEpoch: null,
-        }, null, 2));
+        await writeLostOwnerRecord(runDir);
         // Both are load-bearing, same as the unattributable sibling: the marker is what sends the
         // ownership read into recovery; the EPERM-refused lock is what makes that recovery's
         // liveness undetermined rather than clean.
@@ -843,10 +743,7 @@ describe("lease heartbeat lifecycle", () => {
         await waitForAbort(context.abortSignal);
         return null;
       },
-      async verify() {
-        throw new Error("verify should not run");
-      },
-    };
+    });
 
     let finalState: RunState;
     try {
@@ -894,13 +791,9 @@ describe("lease heartbeat lifecycle", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 200,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 200,
+    });
 
     vi.resetModules();
     let writeCalls = 0;
@@ -928,27 +821,13 @@ describe("lease heartbeat lifecycle", () => {
     try {
       const { runLoop: observedRunLoop } = await import("../../src/controller/runLoop.js");
 
-      const adapter: RuntimeAdapter = {
-        async plan() {
-          return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-        },
+      const adapter: RuntimeAdapter = executeOnlyAdapter({
         async execute(context) {
-          await writeFile(join(runDir, "owner-record.json"), JSON.stringify({
-            runId: "task-1",
-            logicalSessionId: "task-1:lost",
-            currentOwnerEpoch: 1,
-            currentProcessInstanceId: buildProcessInstanceId(),
-            lastAffirmedAt: "2026-07-23T00:00:00.000Z",
-            ownerStatus: "lost",
-            supersededByEpoch: null,
-          }, null, 2));
+          await writeLostOwnerRecord(runDir);
           await waitForAbort(context.abortSignal);
           return null;
         },
-        async verify() {
-          throw new Error("verify should not run");
-        },
-      };
+      });
 
       const finalState = await observedRunLoop(contract, runDir, adapter as never);
 
@@ -985,13 +864,9 @@ describe("lease heartbeat lifecycle", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 200,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 200,
+    });
 
     vi.resetModules();
     let writeCalls = 0;
@@ -1032,27 +907,13 @@ describe("lease heartbeat lifecycle", () => {
       // which neither literal above says on its own. It is not a guard; the two lines above are.
       expect((OWNER_TRANSFER_LOCK_RETRY_ATTEMPTS - 1) * OWNER_TRANSFER_LOCK_RETRY_DELAY_MS).toBe(100);
 
-      const adapter: RuntimeAdapter = {
-        async plan() {
-          return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-        },
+      const adapter: RuntimeAdapter = executeOnlyAdapter({
         async execute(context) {
-          await writeFile(join(runDir, "owner-record.json"), JSON.stringify({
-            runId: "task-1",
-            logicalSessionId: "task-1:lost",
-            currentOwnerEpoch: 1,
-            currentProcessInstanceId: buildProcessInstanceId(),
-            lastAffirmedAt: "2026-07-23T00:00:00.000Z",
-            ownerStatus: "lost",
-            supersededByEpoch: null,
-          }, null, 2));
+          await writeLostOwnerRecord(runDir);
           await waitForAbort(context.abortSignal);
           return null;
         },
-        async verify() {
-          throw new Error("verify should not run");
-        },
-      };
+      });
 
       const finalState = await observedRunLoop(contract, runDir, adapter as never);
 
@@ -1127,13 +988,9 @@ describe("lease heartbeat lifecycle", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 200,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 200,
+    });
 
     vi.resetModules();
     let writeCalls = 0;
@@ -1158,27 +1015,13 @@ describe("lease heartbeat lifecycle", () => {
         "../../src/controller/runLoop.js"
       );
 
-      const adapter: RuntimeAdapter = {
-        async plan() {
-          return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-        },
+      const adapter: RuntimeAdapter = executeOnlyAdapter({
         async execute(context) {
-          await writeFile(join(runDir, "owner-record.json"), JSON.stringify({
-            runId: "task-1",
-            logicalSessionId: "task-1:lost",
-            currentOwnerEpoch: 1,
-            currentProcessInstanceId: buildProcessInstanceId(),
-            lastAffirmedAt: "2026-07-23T00:00:00.000Z",
-            ownerStatus: "lost",
-            supersededByEpoch: null,
-          }, null, 2));
+          await writeLostOwnerRecord(runDir);
           await waitForAbort(context.abortSignal);
           return null;
         },
-        async verify() {
-          throw new Error("verify should not run");
-        },
-      };
+      });
 
       const finalState = await observedRunLoop(contract, runDir, adapter as never);
 
@@ -1211,13 +1054,9 @@ describe("lease heartbeat lifecycle", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 200,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 200,
+    });
 
     vi.resetModules();
     let writeCalls = 0;
@@ -1240,27 +1079,13 @@ describe("lease heartbeat lifecycle", () => {
     try {
       const { runLoop: observedRunLoop } = await import("../../src/controller/runLoop.js");
 
-      const adapter: RuntimeAdapter = {
-        async plan() {
-          return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-        },
+      const adapter: RuntimeAdapter = executeOnlyAdapter({
         async execute(context) {
-          await writeFile(join(runDir, "owner-record.json"), JSON.stringify({
-            runId: "task-1",
-            logicalSessionId: "task-1:lost",
-            currentOwnerEpoch: 1,
-            currentProcessInstanceId: buildProcessInstanceId(),
-            lastAffirmedAt: "2026-07-23T00:00:00.000Z",
-            ownerStatus: "lost",
-            supersededByEpoch: null,
-          }, null, 2));
+          await writeLostOwnerRecord(runDir);
           await waitForAbort(context.abortSignal);
           return null;
         },
-        async verify() {
-          throw new Error("verify should not run");
-        },
-      };
+      });
 
       const finalState = await observedRunLoop(contract, runDir, adapter as never);
 
@@ -1307,13 +1132,9 @@ describe("lease heartbeat lifecycle", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 200,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 200,
+    });
 
     const processInstanceId = buildProcessInstanceId();
     const initialOwnerRecord: OwnerRecord = {
@@ -1385,18 +1206,12 @@ describe("lease heartbeat lifecycle", () => {
         },
       });
 
-      const adapter: RuntimeAdapter = {
-        async plan() {
-          return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-        },
+      const adapter: RuntimeAdapter = executeOnlyAdapter({
         async execute(context) {
           await waitForAbort(context.abortSignal);
           return null;
         },
-        async verify() {
-          throw new Error("verify should not run");
-        },
-      };
+      });
 
       const finalState = await observedRunLoopFromState(
         contract,
@@ -1453,13 +1268,9 @@ describe("lease heartbeat lifecycle", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 200,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 200,
+    });
 
     const processInstanceId = buildProcessInstanceId();
     const initialOwnerRecord: OwnerRecord = {
@@ -1538,18 +1349,12 @@ describe("lease heartbeat lifecycle", () => {
         now: () => clock,
       });
 
-      const adapter: RuntimeAdapter = {
-        async plan() {
-          return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-        },
+      const adapter: RuntimeAdapter = executeOnlyAdapter({
         async execute(context) {
           await waitForAbort(context.abortSignal);
           return null;
         },
-        async verify() {
-          throw new Error("verify should not run");
-        },
-      };
+      });
 
       const runPromise = observedRunLoopFromState(
         contract,
@@ -1648,13 +1453,9 @@ describe("lease heartbeat lifecycle", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 200,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 200,
+    });
 
     const processInstanceId = buildProcessInstanceId();
     const initialOwnerRecord: OwnerRecord = {
@@ -1723,18 +1524,12 @@ describe("lease heartbeat lifecycle", () => {
         now: () => clock,
       });
 
-      const adapter: RuntimeAdapter = {
-        async plan() {
-          return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-        },
+      const adapter: RuntimeAdapter = executeOnlyAdapter({
         async execute(context) {
           await waitForAbort(context.abortSignal);
           return null;
         },
-        async verify() {
-          throw new Error("verify should not run");
-        },
-      };
+      });
 
       const runPromise = observedRunLoopFromState(
         contract,
@@ -2268,13 +2063,9 @@ describe("lease heartbeat lifecycle", () => {
     // elsewhere in this task as flake-prone. totalRuntimeBudgetMs is left at the contract's
     // generous default so `hasBudgetExceeded` has no realistic chance of firing early and
     // diverting the run before it ever reaches execute.
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 200,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 200,
+    });
 
     vi.resetModules();
     const rivalRecord = {
@@ -2303,27 +2094,13 @@ describe("lease heartbeat lifecycle", () => {
     try {
       const { runLoop: observedRunLoop } = await import("../../src/controller/runLoop.js");
 
-      const adapter: RuntimeAdapter = {
-        async plan() {
-          return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-        },
+      const adapter: RuntimeAdapter = executeOnlyAdapter({
         async execute(context) {
-          await writeFile(join(runDir, "owner-record.json"), JSON.stringify({
-            runId: "task-1",
-            logicalSessionId: "task-1:lost",
-            currentOwnerEpoch: 1,
-            currentProcessInstanceId: buildProcessInstanceId(),
-            lastAffirmedAt: "2026-07-23T00:00:00.000Z",
-            ownerStatus: "lost",
-            supersededByEpoch: null,
-          }, null, 2));
+          await writeLostOwnerRecord(runDir);
           await waitForAbort(context.abortSignal);
           return null;
         },
-        async verify() {
-          throw new Error("verify should not run");
-        },
-      };
+      });
 
       const finalState = await observedRunLoop(contract, runDir, adapter as never);
 
@@ -2415,27 +2192,13 @@ describe("lease heartbeat lifecycle", () => {
 
     try {
       const { runLoop: observedRunLoop } = await import("../../src/controller/runLoop.js");
-      const adapter: RuntimeAdapter = {
-        async plan() {
-          return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-        },
+      const adapter: RuntimeAdapter = executeOnlyAdapter({
         async execute(context) {
-          await writeFile(join(runDir, "owner-record.json"), JSON.stringify({
-            runId: "task-1",
-            logicalSessionId: "task-1:lost",
-            currentOwnerEpoch: 1,
-            currentProcessInstanceId: buildProcessInstanceId(),
-            lastAffirmedAt: "2026-07-23T00:00:00.000Z",
-            ownerStatus: "lost",
-            supersededByEpoch: null,
-          }, null, 2));
+          await writeLostOwnerRecord(runDir);
           await waitForAbort(context.abortSignal);
           return null;
         },
-        async verify() {
-          throw new Error("verify should not run");
-        },
-      };
+      });
 
       const finalState = await observedRunLoop(contract, runDir, adapter as never);
 
@@ -2480,27 +2243,13 @@ describe("lease heartbeat lifecycle", () => {
 
     try {
       const { runLoop: observedRunLoop } = await import("../../src/controller/runLoop.js");
-      const adapter: RuntimeAdapter = {
-        async plan() {
-          return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-        },
+      const adapter: RuntimeAdapter = executeOnlyAdapter({
         async execute(context) {
-          await writeFile(join(runDir, "owner-record.json"), JSON.stringify({
-            runId: "task-1",
-            logicalSessionId: "task-1:lost",
-            currentOwnerEpoch: 1,
-            currentProcessInstanceId: buildProcessInstanceId(),
-            lastAffirmedAt: "2026-07-23T00:00:00.000Z",
-            ownerStatus: "lost",
-            supersededByEpoch: null,
-          }, null, 2));
+          await writeLostOwnerRecord(runDir);
           await waitForAbort(context.abortSignal);
           return null;
         },
-        async verify() {
-          throw new Error("verify should not run");
-        },
-      };
+      });
 
       const finalState = await observedRunLoop(contract, runDir, adapter as never);
 

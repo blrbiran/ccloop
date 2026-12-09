@@ -17,6 +17,13 @@ import { buildProcessInstanceId } from "../../src/runtime/processIdentity.js";
 import { evaluateRunBoundary } from "../../src/stop/stopController.js";
 import type { AttemptContext, OwnerRecord, OwnerTransferRecord, ReconciliationRecord, RuntimeAdapter, VerificationResult } from "../../src/runtime/types.js";
 import type { RunState } from "../../src/state/types.js";
+import {
+  editedSourceExecution,
+  executeOnlyAdapter,
+  withExecutionPolicy,
+  withVerification,
+  writeLostOwnerRecord,
+} from "./runLoopBuilders.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -291,22 +298,11 @@ describe("runLoop", () => {
     };
     const attemptWorktreePath = join(runDir, "worktrees", "attempt-1");
 
-    const firstAdapter: RuntimeAdapter = {
-      async plan() {
-        return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-      },
+    const firstAdapter: RuntimeAdapter = executeOnlyAdapter({
       async execute() {
-        return {
-          changedFiles: ["src/index.ts"],
-          diffPatch: "diff --git a/src/index.ts b/src/index.ts",
-          commandOutputs: ["edited"],
-          stdoutStderrLog: "ok",
-        };
+        return editedSourceExecution();
       },
-      async verify() {
-        throw new Error("verify should not run");
-      },
-    };
+    });
 
     const firstState = await runLoop(contract, runDir, firstAdapter);
     const originalStateFile = await readFile(join(runDir, "loop-state.json"), "utf8");
@@ -342,14 +338,10 @@ describe("runLoop", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      verification: {
-        ...baseContract.verification,
-        verifierType: "command",
-        evidenceRequired: ["command output"],
-      },
-    };
+    const contract: LoopContract = withVerification(baseContract, {
+      verifierType: "command",
+      evidenceRequired: ["command output"],
+    });
     let verifyCalled = false;
 
     const adapter: RuntimeAdapter = {
@@ -357,12 +349,7 @@ describe("runLoop", () => {
         return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
       },
       async execute() {
-        return {
-          changedFiles: ["src/index.ts"],
-          diffPatch: "diff --git a/src/index.ts b/src/index.ts",
-          commandOutputs: ["edited"],
-          stdoutStderrLog: "ok",
-        };
+        return editedSourceExecution();
       },
       async verify() {
         verifyCalled = true;
@@ -388,31 +375,16 @@ describe("runLoop", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      verification: {
-        ...baseContract.verification,
-        verifierType: "command",
-        evidenceRequired: ["command output"],
-      },
-    };
+    const contract: LoopContract = withVerification(baseContract, {
+      verifierType: "command",
+      evidenceRequired: ["command output"],
+    });
 
-    const adapter: RuntimeAdapter = {
-      async plan() {
-        return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-      },
+    const adapter: RuntimeAdapter = executeOnlyAdapter({
       async execute() {
-        return {
-          changedFiles: ["src/index.ts"],
-          diffPatch: "diff --git a/src/index.ts b/src/index.ts",
-          commandOutputs: ["edited"],
-          stdoutStderrLog: "ok",
-        };
+        return editedSourceExecution();
       },
-      async verify() {
-        throw new Error("verify should not run");
-      },
-    };
+    });
 
     const finalState = await runLoop(contract, runDir, adapter);
     const persistedVerify = JSON.parse(await readFile(join(runDir, "attempts", "1", "verify.json"), "utf8")) as {
@@ -430,14 +402,10 @@ describe("runLoop", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      verification: {
-        ...baseContract.verification,
-        verifierType: "command",
-        requiredChecks: ["false"],
-      },
-    };
+    const contract: LoopContract = withVerification(baseContract, {
+      verifierType: "command",
+      requiredChecks: ["false"],
+    });
     let verifyCalled = false;
 
     const adapter: RuntimeAdapter = {
@@ -445,12 +413,7 @@ describe("runLoop", () => {
         return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
       },
       async execute() {
-        return {
-          changedFiles: ["src/index.ts"],
-          diffPatch: "diff --git a/src/index.ts b/src/index.ts",
-          commandOutputs: ["edited"],
-          stdoutStderrLog: "ok",
-        };
+        return editedSourceExecution();
       },
       async verify() {
         verifyCalled = true;
@@ -488,14 +451,10 @@ describe("runLoop", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      verification: {
-        ...baseContract.verification,
-        verifierType: "agent",
-        requiredChecks: ["false"],
-      },
-    };
+    const contract: LoopContract = withVerification(baseContract, {
+      verifierType: "agent",
+      requiredChecks: ["false"],
+    });
     let verifyCalled = false;
 
     const adapter: RuntimeAdapter = {
@@ -503,12 +462,7 @@ describe("runLoop", () => {
         return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
       },
       async execute() {
-        return {
-          changedFiles: ["src/index.ts"],
-          diffPatch: "diff --git a/src/index.ts b/src/index.ts",
-          commandOutputs: ["edited"],
-          stdoutStderrLog: "ok",
-        };
+        return editedSourceExecution();
       },
       async verify() {
         verifyCalled = true;
@@ -555,25 +509,16 @@ describe("runLoop", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      verification: {
-        ...baseContract.verification,
-        evidenceRequired: ["proof token"],
-      },
-    };
+    const contract: LoopContract = withVerification(baseContract, {
+      evidenceRequired: ["proof token"],
+    });
 
     const adapter: RuntimeAdapter = {
       async plan() {
         return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
       },
       async execute() {
-        return {
-          changedFiles: ["src/index.ts"],
-          diffPatch: "diff --git a/src/index.ts b/src/index.ts",
-          commandOutputs: ["edited"],
-          stdoutStderrLog: "ok",
-        };
+        return editedSourceExecution();
       },
       async verify() {
         return {
@@ -658,12 +603,7 @@ describe("runLoop", () => {
         return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
       },
       async execute() {
-        return {
-          changedFiles: ["src/index.ts"],
-          diffPatch: "diff --git a/src/index.ts b/src/index.ts",
-          commandOutputs: ["edited"],
-          stdoutStderrLog: "ok",
-        };
+        return editedSourceExecution();
       },
       async verify() {
         verifyCalled = true;
@@ -842,12 +782,7 @@ describe("runLoop", () => {
           planSummary: context.plan?.summary,
           executionChangedFiles: context.execution?.changedFiles,
         });
-        return {
-          changedFiles: ["src/index.ts"],
-          diffPatch: "diff --git a/src/index.ts b/src/index.ts",
-          commandOutputs: ["edited"],
-          stdoutStderrLog: "ok",
-        };
+        return editedSourceExecution();
       },
       async verify(context) {
         seenContexts.push({
@@ -957,13 +892,9 @@ describe("runLoop", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 20,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 20,
+    });
     const attemptWorktreePath = join(runDir, "worktrees", "attempt-1");
     let executeCalled = false;
     let verifyCalled = false;
@@ -1013,12 +944,7 @@ describe("runLoop", () => {
       },
       async execute(context) {
         seenEventsBeforeExecute.push(await readEventTypes(context.runDir));
-        return {
-          changedFiles: ["src/index.ts"],
-          diffPatch: "diff --git a/src/index.ts b/src/index.ts",
-          commandOutputs: ["edited"],
-          stdoutStderrLog: "ok",
-        };
+        return editedSourceExecution();
       },
       async verify() {
         return {
@@ -1044,17 +970,11 @@ describe("runLoop", () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const contract = createContract(repoPath);
 
-    const adapter: RuntimeAdapter = {
-      async plan() {
-        return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-      },
+    const adapter: RuntimeAdapter = executeOnlyAdapter({
       async execute() {
         return null;
       },
-      async verify() {
-        throw new Error("verify should not run");
-      },
-    };
+    });
 
     await runLoop(contract, runDir, adapter);
 
@@ -1072,29 +992,19 @@ describe("runLoop", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 20,
-        totalRuntimeBudgetMs: 20,
-        partialOutcomeRecoveryWindowMs: 10,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 20,
+      totalRuntimeBudgetMs: 20,
+      partialOutcomeRecoveryWindowMs: 10,
+    });
 
-    const adapter: RuntimeAdapter = {
-      async plan() {
-        return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-      },
+    const adapter: RuntimeAdapter = executeOnlyAdapter({
       async execute(context) {
         await writeFile(join(context.worktreePath, "src", "index.ts"), "export const value = 2;\n");
         await waitForAbort(context.abortSignal);
         return null;
       },
-      async verify() {
-        throw new Error("verify should not run");
-      },
-    };
+    });
 
     await runLoop(contract, runDir, adapter);
 
@@ -1111,29 +1021,19 @@ describe("runLoop", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 20,
-        totalRuntimeBudgetMs: 20,
-        partialOutcomeRecoveryWindowMs: 10,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 20,
+      totalRuntimeBudgetMs: 20,
+      partialOutcomeRecoveryWindowMs: 10,
+    });
 
-    const adapter: RuntimeAdapter = {
-      async plan() {
-        return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-      },
+    const adapter: RuntimeAdapter = executeOnlyAdapter({
       async execute(context) {
         await writeFile(join(context.worktreePath, "src", "index.ts"), "export const value = 3;\n");
         await waitForAbortThenFlush(context);
         throw new DOMException("The operation was aborted", "AbortError");
       },
-      async verify() {
-        throw new Error("verify should not run");
-      },
-    };
+    });
 
     const finalState = await runLoop(contract, runDir, adapter);
     const recovery = JSON.parse(
@@ -1193,15 +1093,11 @@ describe("runLoop", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 20,
-        totalRuntimeBudgetMs: 20,
-        partialOutcomeRecoveryWindowMs: 10,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 20,
+      totalRuntimeBudgetMs: 20,
+      partialOutcomeRecoveryWindowMs: 10,
+    });
 
     const state: RunState = {
       status: "planning",
@@ -1221,10 +1117,7 @@ describe("runLoop", () => {
     await initializeRunFiles(runDir, contract, state);
 
     let observedWorktreePath = "";
-    const adapter: RuntimeAdapter = {
-      async plan() {
-        return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-      },
+    const adapter: RuntimeAdapter = executeOnlyAdapter({
       async execute(context) {
         observedWorktreePath = context.worktreePath;
         // Fixture precondition for reaching the injection at all: a changed path is what makes
@@ -1235,10 +1128,7 @@ describe("runLoop", () => {
         await waitForAbort(context.abortSignal);
         return null;
       },
-      async verify() {
-        throw new Error("verify should not run");
-      },
-    };
+    });
 
     let runExclusiveCalls = 0;
     // A stub standing in for a real heartbeat whose stop() landed while this attempt was in
@@ -2031,20 +1921,13 @@ describe("runLoop", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 20,
-        totalRuntimeBudgetMs: 20,
-        partialOutcomeRecoveryWindowMs: 10,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 20,
+      totalRuntimeBudgetMs: 20,
+      partialOutcomeRecoveryWindowMs: 10,
+    });
 
-    const adapter: RuntimeAdapter = {
-      async plan() {
-        return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-      },
+    const adapter: RuntimeAdapter = executeOnlyAdapter({
       async execute(context) {
         await writeFile(join(runDir, "owner-record.json"), JSON.stringify({
           runId: "task-1",
@@ -2059,10 +1942,7 @@ describe("runLoop", () => {
         await waitForAbort(context.abortSignal);
         return null;
       },
-      async verify() {
-        throw new Error("verify should not run");
-      },
-    };
+    });
 
     await runLoop(contract, runDir, adapter);
 
@@ -2101,15 +1981,11 @@ describe("runLoop", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 20,
-        totalRuntimeBudgetMs: 20,
-        partialOutcomeRecoveryWindowMs: 10,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 20,
+      totalRuntimeBudgetMs: 20,
+      partialOutcomeRecoveryWindowMs: 10,
+    });
 
     const state: RunState = {
       status: "planning",
@@ -2144,10 +2020,7 @@ describe("runLoop", () => {
 
     const abandonments: string[] = [];
 
-    const adapter: RuntimeAdapter = {
-      async plan() {
-        return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-      },
+    const adapter: RuntimeAdapter = executeOnlyAdapter({
       async execute(context) {
         // Changed paths keep the verdict at OWNER_UNDECIDABLE (constraint 3), the same lever the
         // OWNER_UNDECIDABLE test above pulls.
@@ -2155,10 +2028,7 @@ describe("runLoop", () => {
         await waitForAbort(context.abortSignal);
         return null;
       },
-      async verify() {
-        throw new Error("verify should not run");
-      },
-    };
+    });
 
     await runLoopFromState(contract, runDir, adapter, state, undefined, undefined, {
       onReconciliationWriteAbandoned: (detail) => abandonments.push(detail),
@@ -2184,39 +2054,21 @@ describe("runLoop", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 20,
-        totalRuntimeBudgetMs: 20,
-        partialOutcomeRecoveryWindowMs: 10,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 20,
+      totalRuntimeBudgetMs: 20,
+      partialOutcomeRecoveryWindowMs: 10,
+    });
 
-    const adapter: RuntimeAdapter = {
-      async plan() {
-        return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-      },
+    const adapter: RuntimeAdapter = executeOnlyAdapter({
       async execute(context) {
-        await writeFile(join(runDir, "owner-record.json"), JSON.stringify({
-          runId: "task-1",
-          logicalSessionId: "task-1:lost",
-          currentOwnerEpoch: 1,
-          currentProcessInstanceId: buildProcessInstanceId(),
-          lastAffirmedAt: "2026-07-23T00:00:00.000Z",
-          ownerStatus: "lost",
-          supersededByEpoch: null,
-        }, null, 2));
+        await writeLostOwnerRecord(runDir);
         await writeFile(join(context.worktreePath, "src", "index.ts"), "export const value = 3;\n");
         await execFileAsync("git", ["checkout", "--", "src/index.ts"], { cwd: context.worktreePath });
         await waitForAbort(context.abortSignal);
         return null;
       },
-      async verify() {
-        throw new Error("verify should not run");
-      },
-    };
+    });
 
     await runLoop(contract, runDir, adapter);
 
@@ -2284,15 +2136,11 @@ describe("runLoop", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 20,
-        totalRuntimeBudgetMs: 20,
-        partialOutcomeRecoveryWindowMs: 10,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 20,
+      totalRuntimeBudgetMs: 20,
+      partialOutcomeRecoveryWindowMs: 10,
+    });
 
     const injectedFailureMessage = "injected: assertHeld failure right after the reconciliation transaction";
 
@@ -2332,10 +2180,7 @@ describe("runLoop", () => {
     try {
       const { runLoop: observedRunLoop } = await import("../../src/controller/runLoop.js");
 
-      const adapter: RuntimeAdapter = {
-        async plan() {
-          return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-        },
+      const adapter: RuntimeAdapter = executeOnlyAdapter({
         async execute(context) {
           await writeFile(join(runDir, "owner-record.json"), JSON.stringify({
             runId: "task-1",
@@ -2351,10 +2196,7 @@ describe("runLoop", () => {
           await waitForAbort(context.abortSignal);
           return null;
         },
-        async verify() {
-          throw new Error("verify should not run");
-        },
-      };
+      });
 
       // The decisive premise: persistBoundaryAnalysis itself threw the injected error, rather
       // than completing and returning normally. runLoop.ts's own generic attempt-failure catch
@@ -2476,15 +2318,11 @@ describe("runLoop", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 20,
-        totalRuntimeBudgetMs: 20,
-        partialOutcomeRecoveryWindowMs: 10,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 20,
+      totalRuntimeBudgetMs: 20,
+      partialOutcomeRecoveryWindowMs: 10,
+    });
 
     const target = join(runDir, "reconciliation-record.json");
     const inodes: { before: number | null; after: number | null } = { before: null, after: null };
@@ -2515,10 +2353,7 @@ describe("runLoop", () => {
     try {
       const { runLoop: observedRunLoop } = await import("../../src/controller/runLoop.js");
 
-      const adapter: RuntimeAdapter = {
-        async plan() {
-          return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-        },
+      const adapter: RuntimeAdapter = executeOnlyAdapter({
         async execute(context) {
           await writeFile(join(runDir, "owner-record.json"), JSON.stringify({
             runId: "task-1",
@@ -2534,10 +2369,7 @@ describe("runLoop", () => {
           await waitForAbort(context.abortSignal);
           return null;
         },
-        async verify() {
-          throw new Error("verify should not run");
-        },
-      };
+      });
 
       await observedRunLoop(contract, runDir, adapter);
 
@@ -2662,15 +2494,11 @@ describe("runLoop", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 20,
-        totalRuntimeBudgetMs: 20,
-        partialOutcomeRecoveryWindowMs: 10,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 20,
+      totalRuntimeBudgetMs: 20,
+      partialOutcomeRecoveryWindowMs: 10,
+    });
 
     const state: RunState = {
       status: "planning",
@@ -2782,19 +2610,13 @@ describe("runLoop", () => {
         "owner lost after reconciliation",
       );
 
-      const adapter: RuntimeAdapter = {
-        async plan() {
-          return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-        },
+      const adapter: RuntimeAdapter = executeOnlyAdapter({
         async execute(context) {
           await writeFile(join(context.worktreePath, "src", "index.ts"), "export const value = 2;\n");
           await waitForAbort(context.abortSignal);
           return null;
         },
-        async verify() {
-          throw new Error("verify should not run");
-        },
-      };
+      });
 
       runLoserInsideWindow = async () => {
         await observedRunLoopFromState(contract, runDir, adapter, state, undefined, undefined, {
@@ -2876,15 +2698,11 @@ describe("runLoop", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 20,
-        totalRuntimeBudgetMs: 20,
-        partialOutcomeRecoveryWindowMs: 10,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 20,
+      totalRuntimeBudgetMs: 20,
+      partialOutcomeRecoveryWindowMs: 10,
+    });
 
     const state: RunState = {
       status: "planning",
@@ -2918,19 +2736,13 @@ describe("runLoop", () => {
     await initializeRunFiles(runDir, contract, state);
     await writeOwnerRecord(runDir, priorOwnerRecord);
 
-    const adapter: RuntimeAdapter = {
-      async plan() {
-        return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-      },
+    const adapter: RuntimeAdapter = executeOnlyAdapter({
       async execute(context) {
         await writeFile(join(context.worktreePath, "src", "index.ts"), "export const value = 2;\n");
         await waitForAbort(context.abortSignal);
         return null;
       },
-      async verify() {
-        throw new Error("verify should not run");
-      },
-    };
+    });
 
     const abandonments: string[] = [];
     await runLoopFromState(contract, runDir, adapter, state, undefined, undefined, {
@@ -3017,15 +2829,11 @@ describe("runLoop", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 20,
-        totalRuntimeBudgetMs: 20,
-        partialOutcomeRecoveryWindowMs: 10,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 20,
+      totalRuntimeBudgetMs: 20,
+      partialOutcomeRecoveryWindowMs: 10,
+    });
 
     const state: RunState = {
       status: "planning",
@@ -3118,19 +2926,13 @@ describe("runLoop", () => {
         "owner lost after reconciliation",
       );
 
-      const adapter: RuntimeAdapter = {
-        async plan() {
-          return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-        },
+      const adapter: RuntimeAdapter = executeOnlyAdapter({
         async execute(context) {
           await writeFile(join(context.worktreePath, "src", "index.ts"), "export const value = 2;\n");
           await waitForAbort(context.abortSignal);
           return null;
         },
-        async verify() {
-          throw new Error("verify should not run");
-        },
-      };
+      });
 
       runLoser = async () => {
         await observedRunLoopFromState(contract, runDir, adapter, state, undefined, undefined, {
@@ -3191,15 +2993,11 @@ describe("runLoop", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 20,
-        totalRuntimeBudgetMs: 20,
-        partialOutcomeRecoveryWindowMs: 10,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 20,
+      totalRuntimeBudgetMs: 20,
+      partialOutcomeRecoveryWindowMs: 10,
+    });
     let verifyCalled = false;
 
     const adapter: RuntimeAdapter = {
@@ -3207,15 +3005,7 @@ describe("runLoop", () => {
         return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
       },
       async execute(context) {
-        await writeFile(join(runDir, "owner-record.json"), JSON.stringify({
-          runId: "task-1",
-          logicalSessionId: "task-1:lost",
-          currentOwnerEpoch: 1,
-          currentProcessInstanceId: buildProcessInstanceId(),
-          lastAffirmedAt: "2026-07-23T00:00:00.000Z",
-          ownerStatus: "lost",
-          supersededByEpoch: null,
-        }, null, 2));
+        await writeLostOwnerRecord(runDir);
         await waitForAbortThenFlush(context);
         return null;
       },
@@ -3283,15 +3073,11 @@ describe("runLoop", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 20,
-        totalRuntimeBudgetMs: 20,
-        partialOutcomeRecoveryWindowMs: 10,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 20,
+      totalRuntimeBudgetMs: 20,
+      partialOutcomeRecoveryWindowMs: 10,
+    });
 
     vi.resetModules();
     vi.doMock("../../src/persistence/fileStore.js", async () => {
@@ -3355,27 +3141,13 @@ describe("runLoop", () => {
 
     try {
       const { runLoop: observedRunLoop } = await import("../../src/controller/runLoop.js");
-      const adapter: RuntimeAdapter = {
-        async plan() {
-          return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-        },
+      const adapter: RuntimeAdapter = executeOnlyAdapter({
         async execute(context) {
-          await writeFile(join(runDir, "owner-record.json"), JSON.stringify({
-            runId: "task-1",
-            logicalSessionId: "task-1:lost",
-            currentOwnerEpoch: 1,
-            currentProcessInstanceId: buildProcessInstanceId(),
-            lastAffirmedAt: "2026-07-23T00:00:00.000Z",
-            ownerStatus: "lost",
-            supersededByEpoch: null,
-          }, null, 2));
+          await writeLostOwnerRecord(runDir);
           await waitForAbort(context.abortSignal);
           return null;
         },
-        async verify() {
-          throw new Error("verify should not run");
-        },
-      };
+      });
 
       const finalState = await observedRunLoop(contract, runDir, adapter);
       const owner = JSON.parse(await readFile(join(runDir, "owner-record.json"), "utf8")) as {
@@ -3458,15 +3230,11 @@ describe("runLoop", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 20,
-        totalRuntimeBudgetMs: 20,
-        partialOutcomeRecoveryWindowMs: 10,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 20,
+      totalRuntimeBudgetMs: 20,
+      partialOutcomeRecoveryWindowMs: 10,
+    });
 
     vi.resetModules();
     vi.doMock("../../src/persistence/fileStore.js", async () => {
@@ -3507,28 +3275,14 @@ describe("runLoop", () => {
 
     try {
       const { runLoop: observedRunLoop } = await import("../../src/controller/runLoop.js");
-      const adapter: RuntimeAdapter = {
-        async plan() {
-          return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-        },
+      const adapter: RuntimeAdapter = executeOnlyAdapter({
         async execute(context) {
-          await writeFile(join(runDir, "owner-record.json"), JSON.stringify({
-            runId: "task-1",
-            logicalSessionId: "task-1:lost",
-            currentOwnerEpoch: 1,
-            currentProcessInstanceId: buildProcessInstanceId(),
-            lastAffirmedAt: "2026-07-23T00:00:00.000Z",
-            ownerStatus: "lost",
-            supersededByEpoch: null,
-          }, null, 2));
+          await writeLostOwnerRecord(runDir);
           await writeFile(join(context.worktreePath, "src", "index.ts"), "export const value = 2;\n");
           await waitForAbort(context.abortSignal);
           return null;
         },
-        async verify() {
-          throw new Error("verify should not run");
-        },
-      };
+      });
 
       const finalState = await observedRunLoop(contract, runDir, adapter);
       const owner = JSON.parse(await readFile(join(runDir, "owner-record.json"), "utf8")) as {
@@ -3600,15 +3354,11 @@ describe("runLoop", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 20,
-        totalRuntimeBudgetMs: 20,
-        partialOutcomeRecoveryWindowMs: 10,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 20,
+      totalRuntimeBudgetMs: 20,
+      partialOutcomeRecoveryWindowMs: 10,
+    });
 
     vi.resetModules();
     vi.doMock("../../src/workspace/worktreeManager.js", async () => {
@@ -3626,19 +3376,13 @@ describe("runLoop", () => {
 
     try {
       const { runLoop: observedRunLoop } = await import("../../src/controller/runLoop.js");
-      const adapter: RuntimeAdapter = {
-        async plan() {
-          return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-        },
+      const adapter: RuntimeAdapter = executeOnlyAdapter({
         async execute(context) {
           await writeFile(join(context.worktreePath, "src", "index.ts"), "export const value = 4;\n");
           await waitForAbortThenFlush(context);
           return null;
         },
-        async verify() {
-          throw new Error("verify should not run");
-        },
-      };
+      });
 
       const finalState = await observedRunLoop(contract, runDir, adapter);
       const recovery = JSON.parse(
@@ -3671,14 +3415,10 @@ describe("runLoop", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 20,
-        partialOutcomeRecoveryWindowMs: 10,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 20,
+      partialOutcomeRecoveryWindowMs: 10,
+    });
     const attemptDir = join(runDir, "attempts", "1");
     const attemptWorktreePath = join(runDir, "worktrees", "attempt-1");
     let verifyCalled = false;
@@ -3850,14 +3590,10 @@ describe("runLoop", () => {
     // ("verify phase exceeded per-attempt timeout of 20ms", 5 of 8 runs at load average ~50). The timeout is now 1000 ms
     // and execute returns at 1500 ms, still after its timeout (the earlier timer always fires first), so the criterion
     // still takes the path where a timed-out execute's result is kept.
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 1000,
-        partialOutcomeRecoveryWindowMs: 2000,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 1000,
+      partialOutcomeRecoveryWindowMs: 2000,
+    });
     const attemptDir = join(runDir, "attempts", "1");
     const attemptWorktreePath = join(runDir, "worktrees", "attempt-1");
     let verifyCalled = false;
@@ -3868,12 +3604,7 @@ describe("runLoop", () => {
       },
       async execute() {
         await delay(1500);
-        return {
-          changedFiles: ["src/index.ts"],
-          diffPatch: "diff --git a/src/index.ts b/src/index.ts",
-          commandOutputs: ["edited"],
-          stdoutStderrLog: "ok",
-        };
+        return editedSourceExecution();
       },
       async verify() {
         verifyCalled = true;
@@ -4008,14 +3739,10 @@ describe("runLoop", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 1_000,
-        totalRuntimeBudgetMs: 20,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 1_000,
+      totalRuntimeBudgetMs: 20,
+    });
     const attemptWorktreePath = join(runDir, "worktrees", "attempt-1");
     let executeCalled = false;
     let verifyCalled = false;
@@ -4070,14 +3797,10 @@ describe("runLoop", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 1_000,
-        totalRuntimeBudgetMs: 20,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 1_000,
+      totalRuntimeBudgetMs: 20,
+    });
     let executeCalled = false;
 
     const adapter: RuntimeAdapter = {
@@ -4137,28 +3860,18 @@ describe("runLoop", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 1_000,
-        totalRuntimeBudgetMs: 20,
-        partialOutcomeRecoveryWindowMs: 10,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 1_000,
+      totalRuntimeBudgetMs: 20,
+      partialOutcomeRecoveryWindowMs: 10,
+    });
 
-    const adapter: RuntimeAdapter = {
-      async plan() {
-        return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-      },
+    const adapter: RuntimeAdapter = executeOnlyAdapter({
       async execute(context) {
         await waitForAbortThenFlush(context);
         return null;
       },
-      async verify() {
-        throw new Error("verify should not run");
-      },
-    };
+    });
 
     vi.useFakeTimers({ toFake: ["Date"] });
     let finalState;
@@ -4184,28 +3897,18 @@ describe("runLoop", () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const baseContract = createContract(repoPath);
-    const contract: LoopContract = {
-      ...baseContract,
-      executionPolicy: {
-        ...baseContract.executionPolicy,
-        perAttemptTimeoutMs: 1_000,
-        totalRuntimeBudgetMs: 20,
-        partialOutcomeRecoveryWindowMs: 10,
-      },
-    };
+    const contract: LoopContract = withExecutionPolicy(baseContract, {
+      perAttemptTimeoutMs: 1_000,
+      totalRuntimeBudgetMs: 20,
+      partialOutcomeRecoveryWindowMs: 10,
+    });
 
-    const adapter: RuntimeAdapter = {
-      async plan() {
-        return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
-      },
+    const adapter: RuntimeAdapter = executeOnlyAdapter({
       async execute(context) {
         await waitForAbortThenFlush(context);
         throw new Error("adapter failed after the abort");
       },
-      async verify() {
-        throw new Error("verify should not run");
-      },
-    };
+    });
 
     vi.useFakeTimers({ toFake: ["Date"] });
     let finalState;

@@ -35,6 +35,15 @@ import { buildProcessInstanceId } from "../../src/runtime/processIdentity.js";
 import { ScriptedAdapter } from "../../src/runtime/scriptedAdapter.js";
 import type { RunBoundaryAnalysis, RunState } from "../../src/state/types.js";
 import type { OwnerRecord, OwnerTransferRecord, ReconciliationRecord } from "../../src/runtime/types.js";
+import {
+  buildInitialOwnerRecord,
+  buildLoserDowngradeReconciliationRecord,
+  buildOwnerLostReconciliationRecord,
+  buildPublishedWinnerOwnerRecord,
+  buildPublishedWinnerTransferRecord,
+  buildStaleCandidateBoundaryAnalysis,
+  transferToNextOwner,
+} from "./ownerTransferFixture.js";
 
 // Test 5 (§4.4 rule 1) needs the actual `rename` call sequence finalizePendingOwnerTransfer
 // issues, to prove it is driven by the marker's `finalizeOrder` rather than by the hardcoded
@@ -248,16 +257,7 @@ describe("fileStore", () => {
 
   it("rejects owner transfer when persisted owner truth no longer matches the expected pre-transfer state", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
+    const initialOwnerRecord = buildInitialOwnerRecord();
 
     await writeOwnerRecord(runDir, initialOwnerRecord);
     await writeOwnerRecord(runDir, {
@@ -267,12 +267,7 @@ describe("fileStore", () => {
       ownerStatus: "lost",
     });
 
-    const transfer = applyOwnerEpochTransfer(
-      initialOwnerRecord,
-      "pid:67890",
-      "2026-07-22T10:05:00.000Z",
-      "owner lost after reconciliation",
-    );
+    const transfer = transferToNextOwner(initialOwnerRecord);
 
     await expect(
       writeOwnerTransferArtifacts(runDir, initialOwnerRecord, transfer.nextOwnerRecord, transfer.transferRecord),
@@ -292,22 +287,8 @@ describe("fileStore", () => {
 
   it("recovers an interrupted owner transfer publish on the next owner-record read", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
-    const transfer = applyOwnerEpochTransfer(
-      initialOwnerRecord,
-      "pid:67890",
-      "2026-07-22T10:05:00.000Z",
-      "owner lost after reconciliation",
-    );
+    const initialOwnerRecord = buildInitialOwnerRecord();
+    const transfer = transferToNextOwner(initialOwnerRecord);
 
     await writeOwnerRecord(runDir, initialOwnerRecord);
     await writeOwnerTransferRecord(runDir, transfer.transferRecord);
@@ -344,33 +325,9 @@ describe("fileStore", () => {
 
   it("finalizes a v2 marker with three pendings on read, publishing all three files and reclaiming the staging", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
-    const transfer = applyOwnerEpochTransfer(
-      initialOwnerRecord,
-      "pid:67890",
-      "2026-07-22T10:05:00.000Z",
-      "owner lost after reconciliation",
-    );
-    const reconciliationRecord: ReconciliationRecord = {
-      staleSuspicionBasis: ["owner transfer already published"],
-      staleConfirmed: true,
-      ownershipVerdict: "OWNER_LOST",
-      lastTrustedBoundary: "execute",
-      conflictingEvidence: [],
-      takeoverPermission: { allowed: true, reason: "strict owner-loss conditions satisfied" },
-      priorOwnerEpoch: 1,
-      newOwnerEpoch: 2,
-      eligibleForContinuation: true,
-    };
+    const initialOwnerRecord = buildInitialOwnerRecord();
+    const transfer = transferToNextOwner(initialOwnerRecord);
+    const reconciliationRecord = buildOwnerLostReconciliationRecord();
 
     await writeOwnerRecord(runDir, initialOwnerRecord);
     await writeOwnerTransferRecord(runDir, transfer.transferRecord);
@@ -419,33 +376,9 @@ describe("fileStore", () => {
   // marker.finalizeOrder.
   it("finalizes in the order the v2 marker declares, not in the order the production constants declare", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
-    const transfer = applyOwnerEpochTransfer(
-      initialOwnerRecord,
-      "pid:67890",
-      "2026-07-22T10:05:00.000Z",
-      "owner lost after reconciliation",
-    );
-    const reconciliationRecord: ReconciliationRecord = {
-      staleSuspicionBasis: ["owner transfer already published"],
-      staleConfirmed: true,
-      ownershipVerdict: "OWNER_LOST",
-      lastTrustedBoundary: "execute",
-      conflictingEvidence: [],
-      takeoverPermission: { allowed: true, reason: "strict owner-loss conditions satisfied" },
-      priorOwnerEpoch: 1,
-      newOwnerEpoch: 2,
-      eligibleForContinuation: true,
-    };
+    const initialOwnerRecord = buildInitialOwnerRecord();
+    const transfer = transferToNextOwner(initialOwnerRecord);
+    const reconciliationRecord = buildOwnerLostReconciliationRecord();
 
     await writeOwnerRecord(runDir, initialOwnerRecord);
     await writeOwnerTransferRecord(runDir, transfer.transferRecord);
@@ -480,33 +413,9 @@ describe("fileStore", () => {
   // unconditionally regardless of finalizeOrder.
   it("refuses to finalize a v2 marker whose finalizeOrder omits a legal file, rather than silently orphaning the omitted pending", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
-    const transfer = applyOwnerEpochTransfer(
-      initialOwnerRecord,
-      "pid:67890",
-      "2026-07-22T10:05:00.000Z",
-      "owner lost after reconciliation",
-    );
-    const reconciliationRecord: ReconciliationRecord = {
-      staleSuspicionBasis: ["owner transfer already published"],
-      staleConfirmed: true,
-      ownershipVerdict: "OWNER_LOST",
-      lastTrustedBoundary: "execute",
-      conflictingEvidence: [],
-      takeoverPermission: { allowed: true, reason: "strict owner-loss conditions satisfied" },
-      priorOwnerEpoch: 1,
-      newOwnerEpoch: 2,
-      eligibleForContinuation: true,
-    };
+    const initialOwnerRecord = buildInitialOwnerRecord();
+    const transfer = transferToNextOwner(initialOwnerRecord);
+    const reconciliationRecord = buildOwnerLostReconciliationRecord();
 
     await writeOwnerRecord(runDir, initialOwnerRecord);
     await writeOwnerTransferRecord(runDir, transfer.transferRecord);
@@ -557,22 +466,8 @@ describe("fileStore", () => {
   // only pins the single-process, no-racing-cleaner case.
   it("refuses to finalize a v2 marker whose reconciliation pending is missing, keeping the marker and staging in place", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
-    const transfer = applyOwnerEpochTransfer(
-      initialOwnerRecord,
-      "pid:67890",
-      "2026-07-22T10:05:00.000Z",
-      "owner lost after reconciliation",
-    );
+    const initialOwnerRecord = buildInitialOwnerRecord();
+    const transfer = transferToNextOwner(initialOwnerRecord);
 
     await writeOwnerRecord(runDir, initialOwnerRecord);
     await writeOwnerTransferRecord(runDir, transfer.transferRecord);
@@ -609,22 +504,8 @@ describe("fileStore", () => {
   // already published.
   it("refuses to finalize an unparseable marker, keeping every staged file in place", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
-    const transfer = applyOwnerEpochTransfer(
-      initialOwnerRecord,
-      "pid:67890",
-      "2026-07-22T10:05:00.000Z",
-      "owner lost after reconciliation",
-    );
+    const initialOwnerRecord = buildInitialOwnerRecord();
+    const transfer = transferToNextOwner(initialOwnerRecord);
 
     await writeOwnerRecord(runDir, initialOwnerRecord);
     await writeOwnerTransferRecord(runDir, transfer.transferRecord);
@@ -644,22 +525,8 @@ describe("fileStore", () => {
 
   it("finalizes a v1 marker over its two files without throwing", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
-    const transfer = applyOwnerEpochTransfer(
-      initialOwnerRecord,
-      "pid:67890",
-      "2026-07-22T10:05:00.000Z",
-      "owner lost after reconciliation",
-    );
+    const initialOwnerRecord = buildInitialOwnerRecord();
+    const transfer = transferToNextOwner(initialOwnerRecord);
 
     await writeOwnerRecord(runDir, initialOwnerRecord);
 
@@ -681,22 +548,8 @@ describe("fileStore", () => {
 
   it("rejects owner transfer while a live transfer lock is held", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
-    const transfer = applyOwnerEpochTransfer(
-      initialOwnerRecord,
-      "pid:67890",
-      "2026-07-22T10:05:00.000Z",
-      "owner lost after reconciliation",
-    );
+    const initialOwnerRecord = buildInitialOwnerRecord();
+    const transfer = transferToNextOwner(initialOwnerRecord);
 
     await writeOwnerRecord(runDir, initialOwnerRecord);
     await writeFile(
@@ -727,22 +580,8 @@ describe("fileStore", () => {
   // busy lock as though it were a stale CAS base, silently reinstating the exact defect this
   // task fixes. Both halves are asserted in the failure case AND the non-instanceof direction.
   it("throws OwnerTransferLockBusyError for a busy lock and OwnerTransferPreconditionError for a CAS mismatch, and neither is an instance of the other", async () => {
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
-    const transfer = applyOwnerEpochTransfer(
-      initialOwnerRecord,
-      "pid:67890",
-      "2026-07-22T10:05:00.000Z",
-      "owner lost after reconciliation",
-    );
+    const initialOwnerRecord = buildInitialOwnerRecord();
+    const transfer = transferToNextOwner(initialOwnerRecord);
 
     // Half 1: the lock is held by a live pid (this process), so stale-recovery declines to
     // break it — a genuine busy lock, not a CAS mismatch.
@@ -784,28 +623,14 @@ describe("fileStore", () => {
 
   it("rejects owner transfer when the expected owner record is stale inside the locked section", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
+    const initialOwnerRecord = buildInitialOwnerRecord();
     const changedOwnerRecord = {
       ...initialOwnerRecord,
       currentOwnerEpoch: 2,
       currentProcessInstanceId: "pid:other-controller",
       lastAffirmedAt: "2026-07-22T10:04:00.000Z",
     };
-    const transfer = applyOwnerEpochTransfer(
-      initialOwnerRecord,
-      "pid:67890",
-      "2026-07-22T10:05:00.000Z",
-      "owner lost after reconciliation",
-    );
+    const transfer = transferToNextOwner(initialOwnerRecord);
 
     await writeOwnerRecord(runDir, changedOwnerRecord);
 
@@ -840,22 +665,8 @@ describe("fileStore", () => {
     // a new count, which the next ruling would only invalidate again; the current shape of both
     // halves is in the ledger. ***
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
-    const transfer = applyOwnerEpochTransfer(
-      initialOwnerRecord,
-      "pid:67890",
-      "2026-07-22T10:05:00.000Z",
-      "owner lost after reconciliation",
-    );
+    const initialOwnerRecord = buildInitialOwnerRecord();
+    const transfer = transferToNextOwner(initialOwnerRecord);
 
     await writeOwnerRecord(runDir, initialOwnerRecord);
     await writeFile(join(runDir, ".owner-transfer.pending.json"), JSON.stringify(transfer.transferRecord, null, 2));
@@ -894,22 +705,8 @@ describe("fileStore", () => {
     // THIS process and therefore alive, so a guard that SKIPS on an unparsed holder instead of
     // REFUSING deletes the lock of a process that still holds it.
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
-    const transfer = applyOwnerEpochTransfer(
-      initialOwnerRecord,
-      "pid:67890",
-      "2026-07-22T10:05:00.000Z",
-      "owner lost after reconciliation",
-    );
+    const initialOwnerRecord = buildInitialOwnerRecord();
+    const transfer = transferToNextOwner(initialOwnerRecord);
 
     // The premise this test rests on, asserted rather than assumed: the strong form is NOT what
     // parsePid accepts. Without this, a future change making buildProcessInstanceId() return a bare
@@ -968,22 +765,8 @@ describe("fileStore", () => {
     // asserted as "at least one" on purpose, so that the retry bound around it stays free to
     // change without this quietly becoming a criterion about retries.
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
-    const transfer = applyOwnerEpochTransfer(
-      initialOwnerRecord,
-      "pid:67890",
-      "2026-07-22T10:05:00.000Z",
-      "owner lost after reconciliation",
-    );
+    const initialOwnerRecord = buildInitialOwnerRecord();
+    const transfer = transferToNextOwner(initialOwnerRecord);
 
     // The same premise the test above asserts, kept here so this one cannot quietly turn into a
     // liveness test that passes for the wrong reason.
@@ -1061,22 +844,8 @@ describe("fileStore", () => {
     // unlink, it let an owner epoch advance behind a holder nobody could attribute. The epoch
     // assertion below is the positive observation -- "nothing happened" cannot be polled for.
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
-    const transfer = applyOwnerEpochTransfer(
-      initialOwnerRecord,
-      "pid:67890",
-      "2026-07-22T10:05:00.000Z",
-      "owner lost after reconciliation",
-    );
+    const initialOwnerRecord = buildInitialOwnerRecord();
+    const transfer = transferToNextOwner(initialOwnerRecord);
 
     // Both premises asserted rather than assumed, so this cannot quietly become a test of
     // something else: the pid must be DEAD (otherwise the guard refuses for the ordinary reason
@@ -1121,22 +890,8 @@ describe("fileStore", () => {
 
   it("keeps a malformed lock without staged artifacts non-recoverable", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
-    const transfer = applyOwnerEpochTransfer(
-      initialOwnerRecord,
-      "pid:67890",
-      "2026-07-22T10:05:00.000Z",
-      "owner lost after reconciliation",
-    );
+    const initialOwnerRecord = buildInitialOwnerRecord();
+    const transfer = transferToNextOwner(initialOwnerRecord);
 
     await writeOwnerRecord(runDir, initialOwnerRecord);
     await writeFile(join(runDir, ".owner-transfer.lock"), "not-json\n");
@@ -1177,22 +932,8 @@ describe("fileStore", () => {
 
   it("refuses a lock whose holder identity is not a pid as unattributable, never as busy", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
-    const transfer = applyOwnerEpochTransfer(
-      initialOwnerRecord,
-      "pid:67890",
-      "2026-07-22T10:05:00.000Z",
-      "owner lost after reconciliation",
-    );
+    const initialOwnerRecord = buildInitialOwnerRecord();
+    const transfer = transferToNextOwner(initialOwnerRecord);
 
     await writeOwnerRecord(runDir, initialOwnerRecord);
     // Parses perfectly; simply names no pid. `upgrading` is the exact holder shape pointC-design's
@@ -1226,22 +967,8 @@ describe("fileStore", () => {
 
   it("keeps a live holder's lock a BUSY outcome, never the unattributable one", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
-    const transfer = applyOwnerEpochTransfer(
-      initialOwnerRecord,
-      "pid:67890",
-      "2026-07-22T10:05:00.000Z",
-      "owner lost after reconciliation",
-    );
+    const initialOwnerRecord = buildInitialOwnerRecord();
+    const transfer = transferToNextOwner(initialOwnerRecord);
 
     await writeOwnerRecord(runDir, initialOwnerRecord);
     await writeFile(
@@ -1270,22 +997,8 @@ describe("fileStore", () => {
 
   it("refuses a lock as liveness-undetermined when the holder's liveness cannot be determined, naming the EPERM reason instead of letting it escape raw", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
-    const transfer = applyOwnerEpochTransfer(
-      initialOwnerRecord,
-      "pid:67890",
-      "2026-07-22T10:05:00.000Z",
-      "owner lost after reconciliation",
-    );
+    const initialOwnerRecord = buildInitialOwnerRecord();
+    const transfer = transferToNextOwner(initialOwnerRecord);
 
     await writeOwnerRecord(runDir, initialOwnerRecord);
     await writeFile(
@@ -1350,22 +1063,8 @@ describe("fileStore", () => {
   // in the message can only come from the outcome's own `pid` field.
   it("names the pid in the liveness-undetermined message, not just the reason (human ruling 138)", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
-    const transfer = applyOwnerEpochTransfer(
-      initialOwnerRecord,
-      "pid:67890",
-      "2026-07-22T10:05:00.000Z",
-      "owner lost after reconciliation",
-    );
+    const initialOwnerRecord = buildInitialOwnerRecord();
+    const transfer = transferToNextOwner(initialOwnerRecord);
 
     await writeOwnerRecord(runDir, initialOwnerRecord);
     await writeFile(
@@ -1402,22 +1101,8 @@ describe("fileStore", () => {
 
   it("cleans up staged owner transfer files when the lock-holder sees leftover pending files without a marker", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
-    const transfer = applyOwnerEpochTransfer(
-      initialOwnerRecord,
-      "pid:67890",
-      "2026-07-22T10:05:00.000Z",
-      "owner lost after reconciliation",
-    );
+    const initialOwnerRecord = buildInitialOwnerRecord();
+    const transfer = transferToNextOwner(initialOwnerRecord);
 
     await writeOwnerRecord(runDir, initialOwnerRecord);
     await writeFile(join(runDir, ".owner-transfer.pending.json"), JSON.stringify({ stale: true }, null, 2));
@@ -1437,16 +1122,7 @@ describe("fileStore", () => {
 
   it("releases the owner transfer lock when final publish fails", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
+    const initialOwnerRecord = buildInitialOwnerRecord();
 
     vi.resetModules();
     vi.doMock("node:fs/promises", async () => {
@@ -1466,12 +1142,7 @@ describe("fileStore", () => {
 
     try {
       const fileStore = await import("../../src/persistence/fileStore.js");
-      const transfer = applyOwnerEpochTransfer(
-        initialOwnerRecord,
-        "pid:67890",
-        "2026-07-22T10:05:00.000Z",
-        "owner lost after reconciliation",
-      );
+      const transfer = transferToNextOwner(initialOwnerRecord);
 
       await fileStore.writeOwnerRecord(runDir, initialOwnerRecord);
       await expect(
@@ -1496,16 +1167,7 @@ describe("fileStore", () => {
 
   it("recovers a half-published transfer after publish failure once finalization can run", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
+    const initialOwnerRecord = buildInitialOwnerRecord();
 
     vi.resetModules();
     vi.doMock("node:fs/promises", async () => {
@@ -1525,12 +1187,7 @@ describe("fileStore", () => {
 
     try {
       const fileStore = await import("../../src/persistence/fileStore.js");
-      const transfer = applyOwnerEpochTransfer(
-        initialOwnerRecord,
-        "pid:67890",
-        "2026-07-22T10:05:00.000Z",
-        "owner lost after reconciliation",
-      );
+      const transfer = transferToNextOwner(initialOwnerRecord);
 
       await fileStore.writeOwnerRecord(runDir, initialOwnerRecord);
       await expect(
@@ -1553,16 +1210,7 @@ describe("fileStore", () => {
 
   it("keeps a live lock in place when recovery cannot yet proceed", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
+    const initialOwnerRecord = buildInitialOwnerRecord();
     const transfer = applyOwnerEpochTransfer(
       initialOwnerRecord,
       `pid:${process.pid}`,
@@ -1593,22 +1241,8 @@ describe("fileStore", () => {
 
   it("reconciles a stale transfer lock with pending artifacts before reading owner-record.json", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
-    const transfer = applyOwnerEpochTransfer(
-      initialOwnerRecord,
-      "pid:67890",
-      "2026-07-22T10:05:00.000Z",
-      "owner lost after reconciliation",
-    );
+    const initialOwnerRecord = buildInitialOwnerRecord();
+    const transfer = transferToNextOwner(initialOwnerRecord);
 
     await writeOwnerRecord(runDir, initialOwnerRecord);
     await writeFile(join(runDir, ".owner-transfer.pending.json"), JSON.stringify(transfer.transferRecord, null, 2));
@@ -1632,22 +1266,8 @@ describe("fileStore", () => {
 
   it("recovers an interrupted publish before applying the next transfer", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
-    const firstTransfer = applyOwnerEpochTransfer(
-      initialOwnerRecord,
-      "pid:67890",
-      "2026-07-22T10:05:00.000Z",
-      "owner lost after reconciliation",
-    );
+    const initialOwnerRecord = buildInitialOwnerRecord();
+    const firstTransfer = transferToNextOwner(initialOwnerRecord);
     const secondTransfer = applyOwnerEpochTransfer(
       firstTransfer.nextOwnerRecord,
       "pid:88888",
@@ -1681,22 +1301,8 @@ describe("fileStore", () => {
 
   it("cleans up pending artifacts after successful publish", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
-    const transfer = applyOwnerEpochTransfer(
-      initialOwnerRecord,
-      "pid:67890",
-      "2026-07-22T10:05:00.000Z",
-      "owner lost after reconciliation",
-    );
+    const initialOwnerRecord = buildInitialOwnerRecord();
+    const transfer = transferToNextOwner(initialOwnerRecord);
 
     await writeOwnerRecord(runDir, initialOwnerRecord);
     await writeOwnerTransferArtifacts(runDir, initialOwnerRecord, transfer.nextOwnerRecord, transfer.transferRecord);
@@ -1709,16 +1315,7 @@ describe("fileStore", () => {
 
   it("leaves the published transfer visible when owner-record finalization fails after marker staging", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
+    const initialOwnerRecord = buildInitialOwnerRecord();
 
     vi.resetModules();
     vi.doMock("node:fs/promises", async () => {
@@ -1738,12 +1335,7 @@ describe("fileStore", () => {
 
     try {
       const fileStore = await import("../../src/persistence/fileStore.js");
-      const transfer = applyOwnerEpochTransfer(
-        initialOwnerRecord,
-        "pid:67890",
-        "2026-07-22T10:05:00.000Z",
-        "owner lost after reconciliation",
-      );
+      const transfer = transferToNextOwner(initialOwnerRecord);
 
       await fileStore.writeOwnerRecord(runDir, initialOwnerRecord);
       await expect(
@@ -1770,28 +1362,14 @@ describe("fileStore", () => {
 
   it("releases the lock after rejecting a stale precondition under the critical section", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
+    const initialOwnerRecord = buildInitialOwnerRecord();
     const changedOwnerRecord = {
       ...initialOwnerRecord,
       currentOwnerEpoch: 2,
       currentProcessInstanceId: "pid:other-controller",
       lastAffirmedAt: "2026-07-22T10:04:00.000Z",
     };
-    const transfer = applyOwnerEpochTransfer(
-      initialOwnerRecord,
-      "pid:67890",
-      "2026-07-22T10:05:00.000Z",
-      "owner lost after reconciliation",
-    );
+    const transfer = transferToNextOwner(initialOwnerRecord);
 
     await writeOwnerRecord(runDir, changedOwnerRecord);
     await expect(
@@ -1802,16 +1380,7 @@ describe("fileStore", () => {
 
   it("leaves half-published state for later recovery when owner-record finalization fails", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
+    const initialOwnerRecord = buildInitialOwnerRecord();
 
     vi.resetModules();
     vi.doMock("node:fs/promises", async () => {
@@ -1831,12 +1400,7 @@ describe("fileStore", () => {
 
     try {
       const fileStore = await import("../../src/persistence/fileStore.js");
-      const transfer = applyOwnerEpochTransfer(
-        initialOwnerRecord,
-        "pid:67890",
-        "2026-07-22T10:05:00.000Z",
-        "owner lost after reconciliation",
-      );
+      const transfer = transferToNextOwner(initialOwnerRecord);
 
       await fileStore.writeOwnerRecord(runDir, initialOwnerRecord);
       await expect(
@@ -1864,22 +1428,8 @@ describe("fileStore", () => {
 
   it("lets a new transfer supersede a recovered previous transfer after interrupted publish", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
-    const firstTransfer = applyOwnerEpochTransfer(
-      initialOwnerRecord,
-      "pid:67890",
-      "2026-07-22T10:05:00.000Z",
-      "owner lost after reconciliation",
-    );
+    const initialOwnerRecord = buildInitialOwnerRecord();
+    const firstTransfer = transferToNextOwner(initialOwnerRecord);
     const secondTransfer = applyOwnerEpochTransfer(
       firstTransfer.nextOwnerRecord,
       "pid:88888",
@@ -1929,22 +1479,8 @@ describe("fileStore", () => {
     // real coverage for tidiness. Do not "deduplicate" these two without a fresh naming under
     // human ruling 88 -- ruling 87 named both for REWRITE, which is not authority to remove. ***
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
-    const transfer = applyOwnerEpochTransfer(
-      initialOwnerRecord,
-      "pid:67890",
-      "2026-07-22T10:05:00.000Z",
-      "owner lost after reconciliation",
-    );
+    const initialOwnerRecord = buildInitialOwnerRecord();
+    const transfer = transferToNextOwner(initialOwnerRecord);
 
     await writeOwnerRecord(runDir, initialOwnerRecord);
     await writeFile(join(runDir, ".owner-transfer.pending.json"), JSON.stringify(transfer.transferRecord, null, 2));
@@ -1974,22 +1510,8 @@ describe("fileStore", () => {
   // "recorded, not fixed" nowhere else in this file for OwnerTransferLockLivenessUndeterminedError.
   it("lets an undetermined-liveness lock escape the read, instead of publishing a pre-transfer record", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
-    const transfer = applyOwnerEpochTransfer(
-      initialOwnerRecord,
-      "pid:67890",
-      "2026-07-22T10:05:00.000Z",
-      "owner lost after reconciliation",
-    );
+    const initialOwnerRecord = buildInitialOwnerRecord();
+    const transfer = transferToNextOwner(initialOwnerRecord);
 
     await writeOwnerRecord(runDir, initialOwnerRecord);
     await writeFile(join(runDir, ".owner-transfer.pending.json"), JSON.stringify(transfer.transferRecord, null, 2));
@@ -2020,16 +1542,7 @@ describe("fileStore", () => {
 
   it("publishes the transaction marker by rename, leaving only .owner-transfer.transaction.tmp when the rename fails", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
+    const initialOwnerRecord = buildInitialOwnerRecord();
 
     vi.resetModules();
     vi.doMock("node:fs/promises", async () => {
@@ -2049,12 +1562,7 @@ describe("fileStore", () => {
 
     try {
       const fileStore = await import("../../src/persistence/fileStore.js");
-      const transfer = applyOwnerEpochTransfer(
-        initialOwnerRecord,
-        "pid:67890",
-        "2026-07-22T10:05:00.000Z",
-        "owner lost after reconciliation",
-      );
+      const transfer = transferToNextOwner(initialOwnerRecord);
 
       await fileStore.writeOwnerRecord(runDir, initialOwnerRecord);
       await expect(
@@ -2076,16 +1584,7 @@ describe("fileStore", () => {
 
   it("publishes .owner-record.pending.json by rename, leaving only .owner-record.pending.tmp when the rename fails", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
+    const initialOwnerRecord = buildInitialOwnerRecord();
 
     vi.resetModules();
     vi.doMock("node:fs/promises", async () => {
@@ -2105,12 +1604,7 @@ describe("fileStore", () => {
 
     try {
       const fileStore = await import("../../src/persistence/fileStore.js");
-      const transfer = applyOwnerEpochTransfer(
-        initialOwnerRecord,
-        "pid:67890",
-        "2026-07-22T10:05:00.000Z",
-        "owner lost after reconciliation",
-      );
+      const transfer = transferToNextOwner(initialOwnerRecord);
 
       await fileStore.writeOwnerRecord(runDir, initialOwnerRecord);
       await expect(
@@ -2132,16 +1626,7 @@ describe("fileStore", () => {
 
   it("publishes .owner-transfer.pending.json by rename, leaving only .owner-transfer.pending.tmp when the rename fails", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
+    const initialOwnerRecord = buildInitialOwnerRecord();
 
     vi.resetModules();
     vi.doMock("node:fs/promises", async () => {
@@ -2161,12 +1646,7 @@ describe("fileStore", () => {
 
     try {
       const fileStore = await import("../../src/persistence/fileStore.js");
-      const transfer = applyOwnerEpochTransfer(
-        initialOwnerRecord,
-        "pid:67890",
-        "2026-07-22T10:05:00.000Z",
-        "owner lost after reconciliation",
-      );
+      const transfer = transferToNextOwner(initialOwnerRecord);
 
       await fileStore.writeOwnerRecord(runDir, initialOwnerRecord);
       await expect(
@@ -2188,27 +1668,8 @@ describe("fileStore", () => {
 
   it("publishes .reconciliation-record.pending.json by rename, leaving only .reconciliation-record.pending.tmp when the rename fails", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
-    const reconciliationRecord: ReconciliationRecord = {
-      staleSuspicionBasis: ["owner transfer already published"],
-      staleConfirmed: true,
-      ownershipVerdict: "OWNER_LOST",
-      lastTrustedBoundary: "execute",
-      conflictingEvidence: [],
-      takeoverPermission: { allowed: true, reason: "strict owner-loss conditions satisfied" },
-      priorOwnerEpoch: 1,
-      newOwnerEpoch: 2,
-      eligibleForContinuation: true,
-    };
+    const initialOwnerRecord = buildInitialOwnerRecord();
+    const reconciliationRecord = buildOwnerLostReconciliationRecord();
 
     vi.resetModules();
     vi.doMock("node:fs/promises", async () => {
@@ -2228,12 +1689,7 @@ describe("fileStore", () => {
 
     try {
       const fileStore = await import("../../src/persistence/fileStore.js");
-      const transfer = applyOwnerEpochTransfer(
-        initialOwnerRecord,
-        "pid:67890",
-        "2026-07-22T10:05:00.000Z",
-        "owner lost after reconciliation",
-      );
+      const transfer = transferToNextOwner(initialOwnerRecord);
 
       await fileStore.writeOwnerRecord(runDir, initialOwnerRecord);
       await expect(
@@ -2266,27 +1722,8 @@ describe("fileStore", () => {
   // of the reconciliation pending — exactly the ordering this test exists to rule out.
   it("renames the reconciliation pending strictly before it renames the transaction marker", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
-    const reconciliationRecord: ReconciliationRecord = {
-      staleSuspicionBasis: ["owner transfer already published"],
-      staleConfirmed: true,
-      ownershipVerdict: "OWNER_LOST",
-      lastTrustedBoundary: "execute",
-      conflictingEvidence: [],
-      takeoverPermission: { allowed: true, reason: "strict owner-loss conditions satisfied" },
-      priorOwnerEpoch: 1,
-      newOwnerEpoch: 2,
-      eligibleForContinuation: true,
-    };
+    const initialOwnerRecord = buildInitialOwnerRecord();
+    const reconciliationRecord = buildOwnerLostReconciliationRecord();
 
     vi.resetModules();
     const renameTargetOrder: string[] = [];
@@ -2304,12 +1741,7 @@ describe("fileStore", () => {
 
     try {
       const fileStore = await import("../../src/persistence/fileStore.js");
-      const transfer = applyOwnerEpochTransfer(
-        initialOwnerRecord,
-        "pid:67890",
-        "2026-07-22T10:05:00.000Z",
-        "owner lost after reconciliation",
-      );
+      const transfer = transferToNextOwner(initialOwnerRecord);
 
       await fileStore.writeOwnerRecord(runDir, initialOwnerRecord);
       await fileStore.writeOwnerTransferArtifacts(
@@ -2341,16 +1773,7 @@ describe("fileStore", () => {
   // all, so it is not one of the 10.
   it("reclaims all ten staging paths on the next lock-held entry when the marker is already gone", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
+    const initialOwnerRecord = buildInitialOwnerRecord();
 
     await writeOwnerRecord(runDir, initialOwnerRecord);
 
@@ -2471,34 +1894,11 @@ describe("fileStore", () => {
   it("preserves a successful reconciliation record when a loser later tries to downgrade it", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
 
-    await writeOwnerRecord(runDir, {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 2,
-      currentProcessInstanceId: "pid:winner",
-      lastAffirmedAt: "2026-07-23T00:00:01.000Z",
-      ownerStatus: "current",
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    });
-    await writeOwnerTransferRecord(runDir, {
-      priorOwnerEpoch: 1,
-      newOwnerEpoch: 2,
-      priorProcessInstanceId: "pid:12345",
-      newProcessInstanceId: "pid:winner",
-      transferredAt: "2026-07-23T00:00:01.000Z",
-      reason: "owner lost after reconciliation",
-      eligibleForContinuation: true,
-    });
+    await writeOwnerRecord(runDir, buildPublishedWinnerOwnerRecord());
+    await writeOwnerTransferRecord(runDir, buildPublishedWinnerTransferRecord());
 
     await writeBoundaryArtifacts(runDir, {
-      boundaryAnalysis: {
-        status: "stale_candidate",
-        strongProgressAt: "2026-07-21T10:00:00.000Z",
-        weakProgressAt: "2026-07-21T10:05:00.000Z",
-        suspectReason: "healthy window exceeded",
-        staleCandidateReason: "continuity evidence missing",
-      },
+      boundaryAnalysis: buildStaleCandidateBoundaryAnalysis(),
       reconciliationRecord: {
         staleSuspicionBasis: ["continuity evidence missing"],
         staleConfirmed: true,
@@ -2516,27 +1916,8 @@ describe("fileStore", () => {
     });
 
     await writeBoundaryArtifacts(runDir, {
-      boundaryAnalysis: {
-        status: "stale_candidate",
-        strongProgressAt: "2026-07-21T10:00:00.000Z",
-        weakProgressAt: "2026-07-21T10:05:00.000Z",
-        suspectReason: "healthy window exceeded",
-        staleCandidateReason: "continuity evidence missing",
-      },
-      reconciliationRecord: {
-        staleSuspicionBasis: ["continuity evidence missing"],
-        staleConfirmed: true,
-        ownershipVerdict: "OWNER_UNDECIDABLE",
-        lastTrustedBoundary: "execute",
-        conflictingEvidence: [],
-        takeoverPermission: {
-          allowed: false,
-          reason: "deny-by-default until strict owner-loss and transfer conditions are fully met",
-        },
-        priorOwnerEpoch: 2,
-        newOwnerEpoch: null,
-        eligibleForContinuation: false,
-      },
+      boundaryAnalysis: buildStaleCandidateBoundaryAnalysis(),
+      reconciliationRecord: buildLoserDowngradeReconciliationRecord(),
     });
 
     const reconciliation = JSON.parse(
@@ -2597,15 +1978,7 @@ describe("fileStore", () => {
       supersededByEpoch: null,
       leaseAffirmedAt: null,
     });
-    await writeOwnerTransferRecord(runDir, {
-      priorOwnerEpoch: 1,
-      newOwnerEpoch: 2,
-      priorProcessInstanceId: "pid:12345",
-      newProcessInstanceId: "pid:winner",
-      transferredAt: "2026-07-23T00:00:01.000Z",
-      reason: "owner lost after reconciliation",
-      eligibleForContinuation: true,
-    });
+    await writeOwnerTransferRecord(runDir, buildPublishedWinnerTransferRecord());
     await writeFile(
       join(runDir, "reconciliation-record.json"),
       JSON.stringify(winnerReconciliation, null, 2),
@@ -2616,27 +1989,8 @@ describe("fileStore", () => {
     });
 
     await writeBoundaryArtifacts(runDir, {
-      boundaryAnalysis: {
-        status: "stale_candidate",
-        strongProgressAt: "2026-07-21T10:00:00.000Z",
-        weakProgressAt: "2026-07-21T10:05:00.000Z",
-        suspectReason: "healthy window exceeded",
-        staleCandidateReason: "continuity evidence missing",
-      },
-      reconciliationRecord: {
-        staleSuspicionBasis: ["continuity evidence missing"],
-        staleConfirmed: true,
-        ownershipVerdict: "OWNER_UNDECIDABLE",
-        lastTrustedBoundary: "execute",
-        conflictingEvidence: [],
-        takeoverPermission: {
-          allowed: false,
-          reason: "deny-by-default until strict owner-loss and transfer conditions are fully met",
-        },
-        priorOwnerEpoch: 2,
-        newOwnerEpoch: null,
-        eligibleForContinuation: false,
-      },
+      boundaryAnalysis: buildStaleCandidateBoundaryAnalysis(),
+      reconciliationRecord: buildLoserDowngradeReconciliationRecord(),
     });
 
     // (i) The downgrade still wins. Deleting transferRepresentsPublishedWinner's third clause
@@ -2691,41 +2045,14 @@ describe("fileStore", () => {
       supersededByEpoch: null,
       leaseAffirmedAt: null,
     });
-    await writeOwnerTransferRecord(runDir, {
-      priorOwnerEpoch: 1,
-      newOwnerEpoch: 2,
-      priorProcessInstanceId: "pid:12345",
-      newProcessInstanceId: "pid:winner",
-      transferredAt: "2026-07-23T00:00:01.000Z",
-      reason: "owner lost after reconciliation",
-      eligibleForContinuation: true,
-    });
+    await writeOwnerTransferRecord(runDir, buildPublishedWinnerTransferRecord());
     await writeFile(join(runDir, "reconciliation-record.json"), "null");
 
     // No `.rejects` wrapper on purpose: an unhandled rejection here fails the test with the
     // TypeError itself, which is the diagnosis rather than a bare "expected not to throw".
     await writeBoundaryArtifacts(runDir, {
-      boundaryAnalysis: {
-        status: "stale_candidate",
-        strongProgressAt: "2026-07-21T10:00:00.000Z",
-        weakProgressAt: "2026-07-21T10:05:00.000Z",
-        suspectReason: "healthy window exceeded",
-        staleCandidateReason: "continuity evidence missing",
-      },
-      reconciliationRecord: {
-        staleSuspicionBasis: ["continuity evidence missing"],
-        staleConfirmed: true,
-        ownershipVerdict: "OWNER_UNDECIDABLE",
-        lastTrustedBoundary: "execute",
-        conflictingEvidence: [],
-        takeoverPermission: {
-          allowed: false,
-          reason: "deny-by-default until strict owner-loss and transfer conditions are fully met",
-        },
-        priorOwnerEpoch: 2,
-        newOwnerEpoch: null,
-        eligibleForContinuation: false,
-      },
+      boundaryAnalysis: buildStaleCandidateBoundaryAnalysis(),
+      reconciliationRecord: buildLoserDowngradeReconciliationRecord(),
     });
 
     const reconciliation = JSON.parse(
@@ -2740,34 +2067,11 @@ describe("fileStore", () => {
   it("synthesizes a successful reconciliation view when winner transfer truth exists before any success reconciliation is written", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
 
-    await writeOwnerRecord(runDir, {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 2,
-      currentProcessInstanceId: "pid:winner",
-      lastAffirmedAt: "2026-07-23T00:00:01.000Z",
-      ownerStatus: "current",
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    });
-    await writeOwnerTransferRecord(runDir, {
-      priorOwnerEpoch: 1,
-      newOwnerEpoch: 2,
-      priorProcessInstanceId: "pid:12345",
-      newProcessInstanceId: "pid:winner",
-      transferredAt: "2026-07-23T00:00:01.000Z",
-      reason: "owner lost after reconciliation",
-      eligibleForContinuation: true,
-    });
+    await writeOwnerRecord(runDir, buildPublishedWinnerOwnerRecord());
+    await writeOwnerTransferRecord(runDir, buildPublishedWinnerTransferRecord());
 
     await writeBoundaryArtifacts(runDir, {
-      boundaryAnalysis: {
-        status: "stale_candidate",
-        strongProgressAt: "2026-07-21T10:00:00.000Z",
-        weakProgressAt: "2026-07-21T10:05:00.000Z",
-        suspectReason: "healthy window exceeded",
-        staleCandidateReason: "continuity evidence missing",
-      },
+      boundaryAnalysis: buildStaleCandidateBoundaryAnalysis(),
       reconciliationRecord: {
         staleSuspicionBasis: ["continuity evidence missing"],
         staleConfirmed: true,
@@ -2814,25 +2118,8 @@ describe("fileStore", () => {
   it("preserves a synthesized winner reconciliation view against a later loser downgrade", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
 
-    await writeOwnerRecord(runDir, {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 2,
-      currentProcessInstanceId: "pid:winner",
-      lastAffirmedAt: "2026-07-23T00:00:01.000Z",
-      ownerStatus: "current",
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    });
-    await writeOwnerTransferRecord(runDir, {
-      priorOwnerEpoch: 1,
-      newOwnerEpoch: 2,
-      priorProcessInstanceId: "pid:12345",
-      newProcessInstanceId: "pid:winner",
-      transferredAt: "2026-07-23T00:00:01.000Z",
-      reason: "owner lost after reconciliation",
-      eligibleForContinuation: true,
-    });
+    await writeOwnerRecord(runDir, buildPublishedWinnerOwnerRecord());
+    await writeOwnerTransferRecord(runDir, buildPublishedWinnerTransferRecord());
 
     const loserDowngrade = {
       staleSuspicionBasis: ["continuity evidence missing"],
@@ -2850,24 +2137,12 @@ describe("fileStore", () => {
     };
 
     await writeBoundaryArtifacts(runDir, {
-      boundaryAnalysis: {
-        status: "stale_candidate",
-        strongProgressAt: "2026-07-21T10:00:00.000Z",
-        weakProgressAt: "2026-07-21T10:05:00.000Z",
-        suspectReason: "healthy window exceeded",
-        staleCandidateReason: "continuity evidence missing",
-      },
+      boundaryAnalysis: buildStaleCandidateBoundaryAnalysis(),
       reconciliationRecord: loserDowngrade,
     });
 
     await writeBoundaryArtifacts(runDir, {
-      boundaryAnalysis: {
-        status: "stale_candidate",
-        strongProgressAt: "2026-07-21T10:00:00.000Z",
-        weakProgressAt: "2026-07-21T10:05:00.000Z",
-        suspectReason: "healthy window exceeded",
-        staleCandidateReason: "continuity evidence missing",
-      },
+      boundaryAnalysis: buildStaleCandidateBoundaryAnalysis(),
       reconciliationRecord: loserDowngrade,
     });
 
@@ -2937,13 +2212,7 @@ describe("fileStore", () => {
     };
 
     await writeBoundaryArtifacts(runDir, {
-      boundaryAnalysis: {
-        status: "stale_candidate",
-        strongProgressAt: "2026-07-21T10:00:00.000Z",
-        weakProgressAt: "2026-07-21T10:05:00.000Z",
-        suspectReason: "healthy window exceeded",
-        staleCandidateReason: "continuity evidence missing",
-      },
+      boundaryAnalysis: buildStaleCandidateBoundaryAnalysis(),
       reconciliationRecord: loserReconciliation,
     });
 
@@ -2960,15 +2229,7 @@ describe("fileStore", () => {
     // owner-transfer.json is readable, so the ENOENT that follows cannot be attributed to "no
     // transfer was ever published" — it comes from a different read. This is the only one of the
     // three cases that kills an implementation which waves every ENOENT through.
-    await writeOwnerTransferRecord(runDir, {
-      priorOwnerEpoch: 1,
-      newOwnerEpoch: 2,
-      priorProcessInstanceId: "pid:12345",
-      newProcessInstanceId: "pid:winner",
-      transferredAt: "2026-07-23T00:00:01.000Z",
-      reason: "owner lost after reconciliation",
-      eligibleForContinuation: true,
-    });
+    await writeOwnerTransferRecord(runDir, buildPublishedWinnerTransferRecord());
     await expect(readFile(join(runDir, "owner-record.json"), "utf8")).rejects.toMatchObject({
       code: "ENOENT",
     });
@@ -2979,27 +2240,8 @@ describe("fileStore", () => {
     });
 
     await writeBoundaryArtifacts(runDir, {
-      boundaryAnalysis: {
-        status: "stale_candidate",
-        strongProgressAt: "2026-07-21T10:00:00.000Z",
-        weakProgressAt: "2026-07-21T10:05:00.000Z",
-        suspectReason: "healthy window exceeded",
-        staleCandidateReason: "continuity evidence missing",
-      },
-      reconciliationRecord: {
-        staleSuspicionBasis: ["continuity evidence missing"],
-        staleConfirmed: true,
-        ownershipVerdict: "OWNER_UNDECIDABLE",
-        lastTrustedBoundary: "execute",
-        conflictingEvidence: [],
-        takeoverPermission: {
-          allowed: false,
-          reason: "deny-by-default until strict owner-loss and transfer conditions are fully met",
-        },
-        priorOwnerEpoch: 2,
-        newOwnerEpoch: null,
-        eligibleForContinuation: false,
-      },
+      boundaryAnalysis: buildStaleCandidateBoundaryAnalysis(),
+      reconciliationRecord: buildLoserDowngradeReconciliationRecord(),
     });
 
     // boundary-analysis.json is written before the protection runs, so it is still there.
@@ -3046,15 +2288,7 @@ describe("fileStore", () => {
     };
 
     await writeFile(join(runDir, "owner-record.json"), "{ not json");
-    await writeOwnerTransferRecord(runDir, {
-      priorOwnerEpoch: 1,
-      newOwnerEpoch: 2,
-      priorProcessInstanceId: "pid:12345",
-      newProcessInstanceId: "pid:winner",
-      transferredAt: "2026-07-23T00:00:01.000Z",
-      reason: "owner lost after reconciliation",
-      eligibleForContinuation: true,
-    });
+    await writeOwnerTransferRecord(runDir, buildPublishedWinnerTransferRecord());
     await writeFile(
       join(runDir, "reconciliation-record.json"),
       JSON.stringify(persistedReconciliation, null, 2),
@@ -3065,27 +2299,8 @@ describe("fileStore", () => {
     });
 
     await writeBoundaryArtifacts(runDir, {
-      boundaryAnalysis: {
-        status: "stale_candidate",
-        strongProgressAt: "2026-07-21T10:00:00.000Z",
-        weakProgressAt: "2026-07-21T10:05:00.000Z",
-        suspectReason: "healthy window exceeded",
-        staleCandidateReason: "continuity evidence missing",
-      },
-      reconciliationRecord: {
-        staleSuspicionBasis: ["continuity evidence missing"],
-        staleConfirmed: true,
-        ownershipVerdict: "OWNER_UNDECIDABLE",
-        lastTrustedBoundary: "execute",
-        conflictingEvidence: [],
-        takeoverPermission: {
-          allowed: false,
-          reason: "deny-by-default until strict owner-loss and transfer conditions are fully met",
-        },
-        priorOwnerEpoch: 2,
-        newOwnerEpoch: null,
-        eligibleForContinuation: false,
-      },
+      boundaryAnalysis: buildStaleCandidateBoundaryAnalysis(),
+      reconciliationRecord: buildLoserDowngradeReconciliationRecord(),
     });
 
     const analysis = JSON.parse(
@@ -3133,16 +2348,7 @@ describe("fileStore", () => {
       eligibleForContinuation: true,
     };
 
-    await writeOwnerRecord(runDir, {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 2,
-      currentProcessInstanceId: "pid:winner",
-      lastAffirmedAt: "2026-07-23T00:00:01.000Z",
-      ownerStatus: "current",
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    });
+    await writeOwnerRecord(runDir, buildPublishedWinnerOwnerRecord());
     await writeFile(join(runDir, "owner-transfer.json"), "{ not json");
     await writeFile(
       join(runDir, "reconciliation-record.json"),
@@ -3154,27 +2360,8 @@ describe("fileStore", () => {
     });
 
     await writeBoundaryArtifacts(runDir, {
-      boundaryAnalysis: {
-        status: "stale_candidate",
-        strongProgressAt: "2026-07-21T10:00:00.000Z",
-        weakProgressAt: "2026-07-21T10:05:00.000Z",
-        suspectReason: "healthy window exceeded",
-        staleCandidateReason: "continuity evidence missing",
-      },
-      reconciliationRecord: {
-        staleSuspicionBasis: ["continuity evidence missing"],
-        staleConfirmed: true,
-        ownershipVerdict: "OWNER_UNDECIDABLE",
-        lastTrustedBoundary: "execute",
-        conflictingEvidence: [],
-        takeoverPermission: {
-          allowed: false,
-          reason: "deny-by-default until strict owner-loss and transfer conditions are fully met",
-        },
-        priorOwnerEpoch: 2,
-        newOwnerEpoch: null,
-        eligibleForContinuation: false,
-      },
+      boundaryAnalysis: buildStaleCandidateBoundaryAnalysis(),
+      reconciliationRecord: buildLoserDowngradeReconciliationRecord(),
     });
 
     const analysis = JSON.parse(
@@ -3421,15 +2608,7 @@ describe("fileStore", () => {
   it("calls onReconciliationWriteAbandoned exactly once with the read failure and still resolves", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
 
-    await writeOwnerTransferRecord(runDir, {
-      priorOwnerEpoch: 1,
-      newOwnerEpoch: 2,
-      priorProcessInstanceId: "pid:12345",
-      newProcessInstanceId: "pid:winner",
-      transferredAt: "2026-07-23T00:00:01.000Z",
-      reason: "owner lost after reconciliation",
-      eligibleForContinuation: true,
-    });
+    await writeOwnerTransferRecord(runDir, buildPublishedWinnerTransferRecord());
     // Fixture precondition for "exactly once": owner-record.json is unreadable, so exactly one
     // read fails, so exactly one abandonment can be reported.
     await expect(readFile(join(runDir, "owner-record.json"), "utf8")).rejects.toMatchObject({
@@ -3442,27 +2621,8 @@ describe("fileStore", () => {
       writeBoundaryArtifacts(
         runDir,
         {
-          boundaryAnalysis: {
-            status: "stale_candidate",
-            strongProgressAt: "2026-07-21T10:00:00.000Z",
-            weakProgressAt: "2026-07-21T10:05:00.000Z",
-            suspectReason: "healthy window exceeded",
-            staleCandidateReason: "continuity evidence missing",
-          },
-          reconciliationRecord: {
-            staleSuspicionBasis: ["continuity evidence missing"],
-            staleConfirmed: true,
-            ownershipVerdict: "OWNER_UNDECIDABLE",
-            lastTrustedBoundary: "execute",
-            conflictingEvidence: [],
-            takeoverPermission: {
-              allowed: false,
-              reason: "deny-by-default until strict owner-loss and transfer conditions are fully met",
-            },
-            priorOwnerEpoch: 2,
-            newOwnerEpoch: null,
-            eligibleForContinuation: false,
-          },
+          boundaryAnalysis: buildStaleCandidateBoundaryAnalysis(),
+          reconciliationRecord: buildLoserDowngradeReconciliationRecord(),
         },
         { onReconciliationWriteAbandoned: (detail) => abandonments.push(detail) },
       ),
@@ -3477,15 +2637,7 @@ describe("fileStore", () => {
   it("still resolves and still calls the callback when appendEvent rejects", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
 
-    await writeOwnerTransferRecord(runDir, {
-      priorOwnerEpoch: 1,
-      newOwnerEpoch: 2,
-      priorProcessInstanceId: "pid:12345",
-      newProcessInstanceId: "pid:winner",
-      transferredAt: "2026-07-23T00:00:01.000Z",
-      reason: "owner lost after reconciliation",
-      eligibleForContinuation: true,
-    });
+    await writeOwnerTransferRecord(runDir, buildPublishedWinnerTransferRecord());
     await expect(readFile(join(runDir, "owner-record.json"), "utf8")).rejects.toMatchObject({
       code: "ENOENT",
     });
@@ -3506,27 +2658,8 @@ describe("fileStore", () => {
       writeBoundaryArtifacts(
         runDir,
         {
-          boundaryAnalysis: {
-            status: "stale_candidate",
-            strongProgressAt: "2026-07-21T10:00:00.000Z",
-            weakProgressAt: "2026-07-21T10:05:00.000Z",
-            suspectReason: "healthy window exceeded",
-            staleCandidateReason: "continuity evidence missing",
-          },
-          reconciliationRecord: {
-            staleSuspicionBasis: ["continuity evidence missing"],
-            staleConfirmed: true,
-            ownershipVerdict: "OWNER_UNDECIDABLE",
-            lastTrustedBoundary: "execute",
-            conflictingEvidence: [],
-            takeoverPermission: {
-              allowed: false,
-              reason: "deny-by-default until strict owner-loss and transfer conditions are fully met",
-            },
-            priorOwnerEpoch: 2,
-            newOwnerEpoch: null,
-            eligibleForContinuation: false,
-          },
+          boundaryAnalysis: buildStaleCandidateBoundaryAnalysis(),
+          reconciliationRecord: buildLoserDowngradeReconciliationRecord(),
         },
         { onReconciliationWriteAbandoned: (detail) => abandonments.push(detail) },
       ),
@@ -4453,22 +3586,8 @@ describe("recoverInterruptedOwnerTransfer: two concurrent unlocked readers racin
     "lets exactly one of two concurrent readOwnerRecord calls finalize the transaction; the other returns without writing",
     async () => {
       const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-      const initialOwnerRecord = {
-        runId: "task-1",
-        logicalSessionId: "task-1/session-1",
-        currentOwnerEpoch: 1,
-        currentProcessInstanceId: "pid:12345",
-        lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-        ownerStatus: "current" as const,
-        supersededByEpoch: null,
-        leaseAffirmedAt: null,
-      };
-      const transfer = applyOwnerEpochTransfer(
-        initialOwnerRecord,
-        "pid:67890",
-        "2026-07-22T10:05:00.000Z",
-        "owner lost after reconciliation",
-      );
+      const initialOwnerRecord = buildInitialOwnerRecord();
+      const transfer = transferToNextOwner(initialOwnerRecord);
 
       // Shared with the rename-count invariant asserted after Promise.all below, so that number is
       // derived from the same source as the marker fixture, not a bare magic number:
@@ -5559,22 +4678,8 @@ async function makeRunDir(): Promise<string> {
 describe("owner-transfer lock with an unprobeable holder (human ruling 132)", () => {
   it("refuses with a named liveness error, says the lock may still clear, and leaves it on disk", async () => {
     const runDir = await makeRunDir();
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
-    const transfer = applyOwnerEpochTransfer(
-      initialOwnerRecord,
-      "pid:67890",
-      "2026-07-22T10:05:00.000Z",
-      "owner lost after reconciliation",
-    );
+    const initialOwnerRecord = buildInitialOwnerRecord();
+    const transfer = transferToNextOwner(initialOwnerRecord);
 
     await writeOwnerRecord(runDir, initialOwnerRecord);
     const lockPath = join(runDir, OWNER_TRANSFER_LOCK_FILE);
@@ -5609,22 +4714,8 @@ describe("owner-transfer lock with an unprobeable holder (human ruling 132)", ()
 
   it("still calls a genuinely live holder busy, in the published words, and leaves the lock alone", async () => {
     const runDir = await makeRunDir();
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
-    const transfer = applyOwnerEpochTransfer(
-      initialOwnerRecord,
-      "pid:67890",
-      "2026-07-22T10:05:00.000Z",
-      "owner lost after reconciliation",
-    );
+    const initialOwnerRecord = buildInitialOwnerRecord();
+    const transfer = transferToNextOwner(initialOwnerRecord);
 
     await writeOwnerRecord(runDir, initialOwnerRecord);
     const lockPath = join(runDir, OWNER_TRANSFER_LOCK_FILE);
@@ -5653,22 +4744,8 @@ describe("owner-transfer lock with an unprobeable holder (human ruling 132)", ()
 
   it("still removes a dead holder's lock, so ruling 83's one deletion condition is unchanged", async () => {
     const runDir = await makeRunDir();
-    const initialOwnerRecord = {
-      runId: "task-1",
-      logicalSessionId: "task-1/session-1",
-      currentOwnerEpoch: 1,
-      currentProcessInstanceId: "pid:12345",
-      lastAffirmedAt: "2026-07-22T10:00:00.000Z",
-      ownerStatus: "current" as const,
-      supersededByEpoch: null,
-      leaseAffirmedAt: null,
-    };
-    const transfer = applyOwnerEpochTransfer(
-      initialOwnerRecord,
-      "pid:67890",
-      "2026-07-22T10:05:00.000Z",
-      "owner lost after reconciliation",
-    );
+    const initialOwnerRecord = buildInitialOwnerRecord();
+    const transfer = transferToNextOwner(initialOwnerRecord);
 
     await writeOwnerRecord(runDir, initialOwnerRecord);
     const lockPath = join(runDir, OWNER_TRANSFER_LOCK_FILE);
