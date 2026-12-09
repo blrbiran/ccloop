@@ -26,4 +26,17 @@ describe("omp context usage (Orca #644 round eight)", () => {
     const file = JSON.parse(await readFile(join(dir, "run", "context-usage", "omp.1.execute.call-abc123.json"), "utf8"));
     expect(file).toMatchObject({ callId: "call-abc123", contextTokens: 20620, peak: 20620, revision: 2 });
   });
+
+  it("a later smaller message (compaction) moves the reading and keeps the call's peak; a repeat adds no revision", async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), "ccloop-omp-context-"))); dirs.push(dir);
+    const evidence = join(dir, "run", "omp", "2", "verify", "call-def456");
+    await mkdir(evidence, { recursive: true });
+    const writer = new ContextUsageWriter(evidence);
+    ompContextTokens(end(2, 18826, 1792), writer);
+    ompContextTokens(end(1, 500, 0), writer);
+    ompContextTokens(end(1, 500, 0), writer);
+    const file = JSON.parse(await readFile(join(dir, "run", "context-usage", "omp.2.verify.call-def456.json"), "utf8"));
+    expect(file).toMatchObject({ contextTokens: 501, peak: 20620, revision: 2 });
+  });
 });
+
