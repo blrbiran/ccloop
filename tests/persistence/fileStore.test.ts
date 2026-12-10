@@ -1827,6 +1827,22 @@ describe("fileStore", () => {
     expect(savedPlan.summary).toBe("change src/index.ts");
   });
 
+  // #644 S11-5 (master spec 2026-12-07 §9.16.D): a run state is written when its meaningful fields change, not on every
+  // owner hand-off. Mutation: drop the byte comparison -> the second write renames a new inode, red.
+  it("writing an unchanged run state leaves loop-state.json untouched", async () => {
+    const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
+    await initializeRunFiles(runDir, contract, state);
+    const path = join(runDir, "loop-state.json");
+    const first = await stat(path);
+    await writeRunState(runDir, { ...state });
+    const second = await stat(path);
+    expect({ ino: String(second.ino), mtimeMs: second.mtimeMs }).toEqual({ ino: String(first.ino), mtimeMs: first.mtimeMs });
+    await writeRunState(runDir, { ...state, status: "verifying" });
+    const third = await stat(path);
+    expect(String(third.ino)).not.toBe(String(first.ino));
+    expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({ status: "verifying" });
+  });
+
   it("writes execution-recovery.json when execution recovery is present", async () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
 

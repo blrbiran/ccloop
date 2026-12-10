@@ -86,7 +86,18 @@ export async function initializeRunFiles(runDir: string, contract: LoopContract,
 }
 
 export async function writeRunState(runDir: string, state: RunState): Promise<void> {
-  await writeJsonFileAtomically(join(runDir, "loop-state.json"), state);
+  const path = join(runDir, "loop-state.json");
+  const serialized = JSON.stringify(state, null, 2);
+  // #644 S11-5: a state whose bytes are unchanged is not rewritten -- the file already holds exactly this. The compare
+  // reads the file (not an in-process cache) so a state another process wrote between two of our writes is still seen.
+  try {
+    if ((await readFile(path, "utf8")) === serialized) {
+      return;
+    }
+  } catch {
+    // absent or unreadable: write it
+  }
+  await writeSerializedFileAtomically(path, serialized);
 }
 
 export async function appendEvent(runDir: string, event: RunEvent): Promise<void> {
@@ -825,7 +836,10 @@ export function buildAtomicTempPath(targetPath: string): string {
 // fsync on the temp file or its directory (spec §3.1 item 6; the repository has zero fsync
 // calls anywhere), so a power loss or kernel crash can still lose or truncate the write.
 async function writeJsonFileAtomically(path: string, value: unknown): Promise<void> {
-  const serialized = JSON.stringify(value, null, 2);
+  await writeSerializedFileAtomically(path, JSON.stringify(value, null, 2));
+}
+
+async function writeSerializedFileAtomically(path: string, serialized: string): Promise<void> {
   const tempPath = buildAtomicTempPath(path);
 
   try {
