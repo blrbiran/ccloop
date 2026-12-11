@@ -10,12 +10,13 @@ import { createStopRequestSignal, runLoop } from "../controller/runLoop.js";
 import { isTerminalRunStatus } from "../state/stateMachine.js";
 import { atomicReplacePrivateFile, readPrivateFile } from "./paths.js";
 import { appendUsageObservation, captureKnownWorkUsageLedger, readUsageEvents, reconciledByModel, type ModelUsageV1 } from "./usage.js";
-import { canonicalJson, ControlProtocolError, isLoopEnvelope, parseControlRequest, type StartEnvelopeV3 } from "./protocol.js";
+import { canonicalJson, ControlProtocolError, isLoopEnvelope, parseControlRequest, type HandoffRequestV1, type StartEnvelopeV3 } from "./protocol.js";
 import { createLiveCeilingWatch, readLiveCeilingOptional, writeLiveCeiling } from "./liveCeilingFile.js";
 import { liveNoteInbox } from "./liveNotes.js";
 import type { LiveCeiling } from "../budget/liveCeiling.js";
 import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import { recordAttemptEnd } from "./attemptRecord.js";
 import { prepareContinuationContract, readAllowanceContinuation } from "./materialize.js";
 import {
@@ -176,13 +177,14 @@ export function executionFormatCaptureFor(config: MaterializedAgentConfigV1): { 
  * Live token ceiling (Orca tester follow-up G part 2): seeds the run's ceiling file from the envelope unless Orca already
  * wrote a newer revision, then watches it. A failed read is one run event per streak, once the run's event log exists.
  */
-async function startLiveCeilingWatch(sourceDir: string, runDir: string, seed: LiveCeiling): Promise<ReturnType<typeof createLiveCeilingWatch>> {
+async function startLiveCeilingWatch(sourceDir: string, runDir: string, seed: LiveCeiling, assertSourceOurs: () => Promise<void>): Promise<ReturnType<typeof createLiveCeilingWatch>> {
   try {
     await writeLiveCeiling(sourceDir, seed);
   } catch (error) {
     if (!(error instanceof ControlProtocolError && error.code === "control-live-ceiling-stale")) throw error;
   }
   return createLiveCeilingWatch(sourceDir, await readLiveCeilingOptional(sourceDir) ?? seed, async (error) => {
+    await assertSourceOurs();
     if (existsSync(join(runDir, "events.jsonl"))) await appendEvent(runDir, { type: "live_ceiling_read_failed", at: new Date().toISOString(), detail: String(error) });
   });
 }
@@ -225,6 +227,11 @@ export async function runControlWorker(argv: string[], options: ControlWorkerOpt
   const nonce = flag(argv, "--nonce");
   const startedAt = await readProcessStartedAt(process.pid);
   if (startedAt === null) throw new Error("control-worker-identity-unavailable");
+  const sourceIdentity = await sourceDirIdentity(sourceDir);
+  if (sourceIdentity === null) {
+    options.onSourceGone?.();
+    throw new Error("control-source-dir-gone");
+  }
   const claimed = await claimAcceptedWorker(sourceDir, {
     executionId,
     nonce,
@@ -232,7 +239,6 @@ export async function runControlWorker(argv: string[], options: ControlWorkerOpt
     startedAt,
   });
   if (!claimed) throw new Error("control-worker-claim-lost");
-  const sourceIdentity = await sourceDirIdentity(sourceDir);
   await testCrashPoint("worker-claimed");
 
   let sealed = false;
@@ -240,18 +246,30 @@ export async function runControlWorker(argv: string[], options: ControlWorkerOpt
   // Orca #644: the handoff-request watcher polls on a timer, so whatever ends the worker must stop it -- a failure too.
   // Only the settle paths stopped it before, and a run that threw left the worker polling (a deleted source directory
   // reads as "no request yet") and alive forever.
-  let stopWatcher = (): void => undefined;
+  let stopWatcher = async (): Promise<void> => undefined;
+  const stopRequested = createStopRequestSignal();
+  const phaseAbort = new AbortController();
   // Orca #644 R9-1: set when the source directory went away; nothing more is written there (it may be someone else's).
   let sourceGone = false;
   // Checked again before each of the worker's own writes into the source directory: the run can settle a phase between
   // two watcher polls, and its usage write would land in a directory that replaced this one (measured: it did).
   const assertSourceOurs = async (): Promise<void> => {
-    if (!sourceGone && await sourceDirIdentity(sourceDir) === sourceIdentity) return;
-    if (!sourceGone) options.onSourceGone?.();
-    sourceGone = true;
+    if (!sourceGone && await sourceDirIdentity(sourceDir) === sourceIdentity && !sourceGone) return;
+    if (!sourceGone) {
+      sourceGone = true;
+      stopRequested.requested = true;
+      phaseAbort.abort();
+      options.onSourceGone?.();
+    }
     throw new Error("control-source-dir-gone");
   };
+  const seal = async (): Promise<void> => {
+    await assertSourceOurs();
+    await sealAcceptedWorker(sourceDir, executionId, nonce);
+    sealed = true;
+  };
   try {
+    await assertSourceOurs();
     const envelope = parseControlRequest("accept", await readJson(sourceDir, "envelope.json")) as StartEnvelopeV3;
     // Agent selection (2026-09-26), spec §4.6: accept sealed the materialized agent config; re-check it with the
     // rules that admitted it (agent-config-invalid, controller ruling W1-19) before any phase runs.
@@ -263,17 +281,17 @@ export async function runControlWorker(argv: string[], options: ControlWorkerOpt
       throw error;
     }));
     if(envelope.mode==="verify-saved-result"&&agentConfigHash(config)!==envelope.claim.configHash)throw new Error("saved-result-config-mismatch");
+    await assertSourceOurs();
     await initializeProcessRegistry(sourceDir);
     let cumulativeTokens = 0;
     let usageKnown = true;
     const byModelAccumulator = createByModelAccumulator();
-    const stopRequested = createStopRequestSignal();
-    const phaseAbort = new AbortController();
-    let watcherStopped = false;
-    let observedRequest = await readHandoffRequestOptional(sourceDir);
+    let observedRequest: HandoffRequestV1 | null = null;
     let deadlineInterrupted = false;
+    let requestFrozen = false;
     let deadlineTimer: NodeJS.Timeout | undefined;
     const armRequest = (request: NonNullable<typeof observedRequest>): void => {
+      if (requestFrozen) return;
       observedRequest = request;
       stopRequested.requested = true;
       // Orca single-call estimate (2026-09-27), spec §5.3: a single call has no phase boundary to stop at, and its run is
@@ -292,31 +310,60 @@ export async function runControlWorker(argv: string[], options: ControlWorkerOpt
       }, delay);
       deadlineTimer.unref();
     };
-    if (observedRequest !== null) armRequest(observedRequest);
+    const initialRequest = await readHandoffRequestOptional(sourceDir);
+    if (initialRequest !== null) armRequest(initialRequest);
+    const observerStop = new AbortController();
+    let readHandoff = true;
+    let pendingHandoff: Promise<void> | undefined;
     let watcherError: unknown = null;
-    const watcher = (async () => {
-      while (!watcherStopped && observedRequest === null) {
-        await assertSourceOurs();
-        const next = await readHandoffRequestOptional(sourceDir);
-        if (next !== null) {
-          armRequest(next);
-          break;
-        }
-        await new Promise((resolve) => setTimeout(resolve, STEADY_POLL_MS));
-      }
-    })().catch((error: unknown) => {
-      watcherError = error;
+    const watcherFailed = (error: unknown): void => {
+      watcherError ??= error;
+      readHandoff = false;
       stopRequested.requested = true;
       phaseAbort.abort();
-    });
-    stopWatcher = () => {
-      watcherStopped = true;
+    };
+    // Handoff monitoring can finish before ownership does. Only the handoff-file read becomes unnecessary.
+    const watcher = (async () => {
+      while (!observerStop.signal.aborted) {
+        await assertSourceOurs();
+        if (observerStop.signal.aborted) break;
+        if (readHandoff && observedRequest === null) {
+          pendingHandoff = readHandoffRequestOptional(sourceDir).then((next) => {
+            if (next !== null && observedRequest === null) armRequest(next);
+          }, watcherFailed);
+          await pendingHandoff;
+          pendingHandoff = undefined;
+        }
+        await sleep(STEADY_POLL_MS, undefined, { signal: observerStop.signal }).catch((error: unknown) => {
+          if (!observerStop.signal.aborted) throw error;
+        });
+      }
+    })().catch(watcherFailed);
+    stopWatcher = async () => {
+      readHandoff = false;
+      observerStop.abort();
+      await watcher;
       clearTimeout(deadlineTimer);
+    };
+    const settleRequest = async (): Promise<HandoffRequestV1 | null> => {
+      readHandoff = false;
+      clearTimeout(deadlineTimer);
+      await pendingHandoff;
+      // A registration that outlived its phase may still refuse prompt delivery, but cannot change this outcome.
+      requestFrozen = true;
+      clearTimeout(deadlineTimer);
+      await liveCeilingWatch?.stop();
+      await assertSourceOurs();
+      if (watcherError !== null) throw watcherError;
+      const request = observedRequest ?? await readHandoffRequestOptional(sourceDir);
+      await assertSourceOurs();
+      return request;
     };
     const onProcessRegistered = async (registration: { pid: number; pgid: number; startedAt: string; phase: string }): Promise<void> => {
       await assertSourceOurs();
       await registerProcess(sourceDir, registration);
       const request = await readHandoffRequestOptional(sourceDir);
+      await assertSourceOurs();
       if (request !== null) {
         armRequest(request);
         throw new Error("control-handoff-latched-before-prompt");
@@ -329,17 +376,9 @@ export async function runControlWorker(argv: string[], options: ControlWorkerOpt
         executionId,
         signal: phaseAbort.signal,
         onProcessRegistered,
-        settleRequest: async () => {
-          watcherStopped = true;
-          clearTimeout(deadlineTimer);
-          await watcher;
-          if (watcherError !== null) throw watcherError;
-          return observedRequest ?? await readHandoffRequestOptional(sourceDir);
-        },
-        seal: async () => {
-          await sealAcceptedWorker(sourceDir, executionId, nonce);
-          sealed = true;
-        },
+        assertSourceOurs,
+        settleRequest,
+        seal,
       });
       return;
     }
@@ -359,7 +398,10 @@ export async function runControlWorker(argv: string[], options: ControlWorkerOpt
         codexNetwork: codexPath === null ? null : await readCodexNetworkAccess(codexPath), env: process.env, savedResult: envelope.mode === "verify-saved-result",
         ...(envelope.work.kind === "loop" && envelope.work.skillPluginDir !== undefined ? { skillPluginDir: envelope.work.skillPluginDir } : {}) }));
     }
-    liveCeilingWatch = envelope.liveCeiling === undefined ? undefined : await startLiveCeilingWatch(sourceDir, runDir, envelope.liveCeiling);
+    if (envelope.liveCeiling !== undefined) {
+      await assertSourceOurs();
+      liveCeilingWatch = await startLiveCeilingWatch(sourceDir, runDir, envelope.liveCeiling, assertSourceOurs);
+    }
     // The run's work tokens recorded by earlier invocations (0 for a fresh run), so a resumed worker compares the whole run.
     const liveCeilingBaseTokens = liveCeilingWatch === undefined ? 0
       : (await readUsageEvents(sourceDir)).filter((event) => event.bucket === "work").at(-1)?.cumulative?.tokens ?? 0;
@@ -403,7 +445,10 @@ export async function runControlWorker(argv: string[], options: ControlWorkerOpt
       },
       onPhaseSettled: async (observation) => {
         await assertSourceOurs();
-        if (observation.completedWithResult) await recordCompletedPhase(sourceDir);
+        if (observation.completedWithResult) {
+          await recordCompletedPhase(sourceDir);
+          await assertSourceOurs();
+        }
         if (observation.tokenUsage === null) usageKnown = false;
         let byModel: ModelUsageV1[] | undefined;
         if (observation.tokenUsage !== null) {
@@ -430,40 +475,42 @@ export async function runControlWorker(argv: string[], options: ControlWorkerOpt
         if (request !== null) armRequest(request);
       },
       onRunSettledBeforeLeaseRelease: async (runState) => {
-        watcherStopped = true;
-        clearTimeout(deadlineTimer);
-        await watcher;
-        await liveCeilingWatch?.stop();
-        if (watcherError !== null) throw watcherError;
-        await assertSourceOurs();
-        const request = observedRequest ?? await readHandoffRequestOptional(sourceDir);
+        const request = await settleRequest();
         if (request === null && !isTerminalRunStatus(runState.status)) {
           throw new Error("control-handoff-request-required");
         }
         const existingEvents = await readUsageEvents(sourceDir);
         const predictedHighWater = (existingEvents.at(-1)?.eventSeq ?? 0) + 1;
-        const allowanceUsage = envelope.protocol === 4 && (runState.waitingCause === "token-allowance" || isCeilingContinuation(runState))
+        const captureAllowance = envelope.protocol === 4 && (runState.waitingCause === "token-allowance" || isCeilingContinuation(runState));
+        if (captureAllowance) await assertSourceOurs();
+        const allowanceUsage = captureAllowance
           ? await captureKnownWorkUsageLedger(sourceDir, { runId: envelope.claim.runId, generation: envelope.claim.generation, usageHighWater: predictedHighWater })
           : undefined;
         if(envelope.mode==="verify-saved-result"&&runState.status==="succeeded"){
           try{
             const saved=await loadSavedResultRecovery(envelope);
             await assertSavedResultCompletionCandidate(runDir,saved,runState);
+            await assertSourceOurs();
             const repository=await materializeResultRepository(envelope,runDir,runState.currentAttempt);
             await assertSavedResultDelivery(runDir,saved,runState,repository);
           }catch(error){
             Object.assign(runState,{status:"failed",waitingOnHuman:false,stopReason:error instanceof Error&&["saved-result-publication-unavailable","saved-result-source-stale"].includes(error.message)?error.message:"saved-result-modified-during-verification",lastTransitionAt:new Date().toISOString()});
+            await assertSourceOurs();
             await createOwnedRunStateWriter()(runDir,runState);
           }
         }else if(envelope.work.attemptDelivery==="ref-v1"){
           // Change-sized runs (Orca spec 2026-11-19 §5.2.2-3): the attempt's end is recorded as a commit, under the lease, and
           // no result repository is made.
+          await assertSourceOurs();
           await recordAttemptEnd(envelope, runDir, runState.currentAttempt);
         }else{
+          await assertSourceOurs();
           await materializeResultRepository(envelope, runDir, runState.currentAttempt);
           // Multi-repo runs (spec 2026-10-24-multi-dir-projects §11.6): <sourceDir>/repos/<key> beside <sourceDir>/repo.
+          await assertSourceOurs();
           await materializeExtraResultRepositories(envelope, runDir, runState.currentAttempt);
         }
+        await assertSourceOurs();
         let result = (deadlineInterrupted || envelope.mode==="verify-saved-result"&&!isTerminalRunStatus(runState.status))
           ? "partial" as const
           : request !== null && !isTerminalRunStatus(runState.status)
@@ -474,6 +521,7 @@ export async function runControlWorker(argv: string[], options: ControlWorkerOpt
                 ? "partial" as const
                 : "failed" as const;
         let built = await buildHandoffPacket(envelope, request, runState, predictedHighWater, result, allowanceUsage);
+        await assertSourceOurs();
         const handoffUsage = await appendUsageObservation(sourceDir, {
           runId: envelope.claim.runId,
           generation: envelope.claim.generation,
@@ -491,39 +539,49 @@ export async function runControlWorker(argv: string[], options: ControlWorkerOpt
             await assertSavedResultDelivery(runDir,saved,runState,join(sourceDir,"repo"));
           }catch(error){
             Object.assign(runState,{status:"failed",waitingOnHuman:false,stopReason:error instanceof Error&&["saved-result-publication-unavailable","saved-result-source-stale"].includes(error.message)?error.message:"saved-result-modified-during-verification",lastTransitionAt:new Date().toISOString()});
+            await assertSourceOurs();
             await createOwnedRunStateWriter()(runDir,runState);
+            await assertSourceOurs();
             result="failed";built=await buildHandoffPacket(envelope,request,runState,handoffUsage.eventSeq,result,allowanceUsage);
           }
         }
+        await assertSourceOurs();
         await persistHandoffCandidate(envelope, request, runState, built, {
           result,
           usageHighWater: handoffUsage.eventSeq,
         });
         if(runState.status==="failed"&&envelope.work.kind==="loop"){
+          await assertSourceOurs();
           await finalizeOmpWithoutFinal(runDir,handoffUsage.eventSeq,async()=>undefined);
         }
         if(runState.status==="exhausted"&&envelope.work.kind==="loop"){
+          await assertSourceOurs();
           try{await finalizeExhaustedCandidate(join(sourceDir,"run"),handoffUsage.eventSeq);}
-          catch(error){await appendEvent(runDir,{type:"execution_complete_capture_failed",at:new Date().toISOString(),detail:`final usage: ${String(error)}`}).catch(()=>undefined);}
+          catch(error){await assertSourceOurs();await appendEvent(runDir,{type:"execution_complete_capture_failed",at:new Date().toISOString(),detail:`final usage: ${String(error)}`}).catch(()=>undefined);}
         }
-        await sealAcceptedWorker(sourceDir, executionId, nonce);
-        sealed = true;
+        await seal();
       },
     });
   } catch (error) {
+    await assertSourceOurs().then(() => recordWorkerError(sourceDir, error)).catch(() => undefined);
     if (sourceGone) throw new Error("control-source-dir-gone");
-    await recordWorkerError(sourceDir, error).catch(() => undefined);
     throw error;
   } finally {
-    stopWatcher();
-    await liveCeilingWatch?.stop();
-    if (!sealed && !sourceGone) await sealAcceptedWorker(sourceDir, executionId, nonce);
+    try {
+      await liveCeilingWatch?.stop();
+      if (!sealed && !sourceGone) await seal();
+    } finally {
+      await stopWatcher();
+    }
   }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   void runControlWorker(process.argv.slice(2), {
-    onSourceGone: () => { setTimeout(() => process.exit(1), SOURCE_GONE_EXIT_GRACE_MS).unref(); },
+    onSourceGone: () => {
+      process.exitCode = 1;
+      setTimeout(() => process.exit(1), SOURCE_GONE_EXIT_GRACE_MS).unref();
+    },
   }).catch((error) => {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;

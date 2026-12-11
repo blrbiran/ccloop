@@ -52,6 +52,7 @@ export interface SingleCallHooks {
   onProcessRegistered: NonNullable<AttemptContext["onProcessRegistered"]>;
   /** Stops the worker's handoff watcher and answers the request it saw, or one on disk, or null. */
   settleRequest(): Promise<HandoffRequestV1 | null>;
+  assertSourceOurs(): Promise<void>;
   seal(): Promise<void>;
 }
 
@@ -88,6 +89,7 @@ export async function runSingleCall(
   const runDir = join(sourceDir, "run");
   // Spec §5.2 item 1: an empty private directory is all the agent is given to stand in.
   const cwd = join(runDir, "cwd");
+  await hooks.assertSourceOurs();
   await ensurePrivateDirectory(sourceDir, cwd);
 
   const startedAt = Date.now();
@@ -146,10 +148,13 @@ export async function runSingleCall(
   }
   const elapsedMs = Date.now() - startedAt;
 
+  await hooks.assertSourceOurs();
   if (completedWithResult) await recordCompletedPhase(sourceDir);
+  await hooks.assertSourceOurs();
   const outputRef = outcome === "complete" ? await writeEvidence(sourceDir, Buffer.from(canonicalJson(output))) : null;
   // Orca accounts plan B2 (2026-10-07): the call's per-model breakdown, only when it adds up to the tokens booked.
   const byModel = reconciledByModel(modelUsage, tokens);
+  await hooks.assertSourceOurs();
   await appendUsageObservation(sourceDir, {
     runId: claim.runId,
     generation: claim.generation,
@@ -167,6 +172,7 @@ export async function runSingleCall(
   const result = RESULT[outcome];
   // As the loop worker does: a mechanical handoff costs nothing, and Orca settles a run only once both buckets are
   // observed (Orca budget.ts hasObservedUsage).
+  await hooks.assertSourceOurs();
   const handoffUsage = await appendUsageObservation(sourceDir, {
     runId: claim.runId,
     generation: claim.generation,
@@ -192,6 +198,7 @@ export async function runSingleCall(
     ...(usageLowerBound === null ? {} : { usageLowerBound: { tokens: usageLowerBound } }),
     ...(failureCause === null ? {} : { failureCause }),
   };
+  await hooks.assertSourceOurs();
   const handoff = await writeEvidence(sourceDir, Buffer.from(canonicalJson(record)));
 
   // Spec §5.2 item 7: no lease was ever held, so the owner record is written released; with the sealed worker and the
@@ -207,6 +214,7 @@ export async function runSingleCall(
     supersededByEpoch: null,
     leaseAffirmedAt: null,
   };
+  await hooks.assertSourceOurs();
   await atomicReplacePrivateFile(sourceDir, join(runDir, "owner-record.json"), Buffer.from(`${JSON.stringify(owner, null, 2)}\n`));
 
   const candidate: CandidateV1 = {
@@ -222,6 +230,7 @@ export async function runSingleCall(
     terminalOutcome: `single-call-${outcome}`,
     handoff,
   };
+  await hooks.assertSourceOurs();
   await atomicReplacePrivateFile(sourceDir, candidatePath(sourceDir), Buffer.from(`${canonicalJson(candidate)}\n`));
   await testCrashPoint("candidate-fsynced");
   await hooks.seal();

@@ -1,15 +1,16 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { collectExecution, inspectExecution } from "../../src/control/collect.js";
 import { readEvidence } from "../../src/control/evidence.js";
 import { requestHandoff } from "../../src/control/handoff.js";
+import * as handoff from "../../src/control/handoff.js";
 import { atomicReplacePrivateFile, ensurePrivateDirectory } from "../../src/control/paths.js";
 import { canonicalHash, canonicalJson, type HandoffRequestV1 } from "../../src/control/protocol.js";
 import { writeAccepted } from "../../src/control/store.js";
-import { runControlWorker } from "../../src/control/worker.js";
+import { runControlWorker, type ControlWorkerOptions } from "../../src/control/worker.js";
 import { SINGLE_CALL_ACTIVE_MARGIN_MS } from "../../src/control/singleCall.js";
 import { ClaudeAgentAdapter } from "../../src/runtime/claude/claudeAgentAdapter.js";
 import { SingleCallOutputInvalid, type SingleCallRequest } from "../../src/runtime/types.js";
@@ -30,7 +31,7 @@ afterEach(async () => {
   }
 });
 
-async function world(mode: "script" | "usage-then-hang" | "hang", script: unknown = {}, limits = { timeoutMs: 60_000, killGraceMs: 300 }) {
+async function world(mode: "script" | "usage-then-hang" | "hang", script: unknown = {}, limits = { timeoutMs: 60_000, killGraceMs: 300 }, workerOptions?: ControlWorkerOptions) {
   const sourceDir = await realpath(await mkdtemp(join(tmpdir(), "ccloop-single-call-source-")));
   const aux = await realpath(await mkdtemp(join(tmpdir(), "ccloop-single-call-aux-")));
   dirs.push(sourceDir, aux);
@@ -47,7 +48,7 @@ async function world(mode: "script" | "usage-then-hang" | "hang", script: unknow
     protocol: 1, envelopeHash: canonicalHash(envelope), executionId: "execution-1", configHash: envelope.claim.configHash,
     generation: 1, acceptedAt: new Date().toISOString(), launch: "intended", worker: null,
   });
-  const worker = runControlWorker(["--source-dir", sourceDir, "--execution-id", "execution-1", "--nonce", "nonce-1"]);
+  const worker = runControlWorker(["--source-dir", sourceDir, "--execution-id", "execution-1", "--nonce", "nonce-1"], workerOptions);
   return { sourceDir, marker, envelope, worker };
 }
 
@@ -77,7 +78,90 @@ async function waitForClosedObservation(sourceDir: string): Promise<void> {
   }, { timeout: 10_000 }).toBe(true);
 }
 
+function latch() {
+  let open!: () => void;
+  const held = new Promise<void>((resolve) => { open = resolve; });
+  return { open, held };
+}
+
+async function replaceSource(source: string): Promise<string> {
+  const original = `${source}.original`;
+  await rename(source, original);
+  dirs.push(original);
+  await mkdir(source, { mode: 0o700 });
+  await mkdir(join(source, "control"), { mode: 0o700 });
+  await writeFile(join(source, "replacement"), "unrelated source\n");
+  return original;
+}
+
 describe("single-call work through the control worker (Orca single-call estimate)", { timeout: 30_000 }, () => {
+  it("refuses to publish a single call into a replaced source between polls", async () => {
+    const reading = latch(), finishRead = latch();
+    let readCount = 0;
+    const original = handoff.readHandoffRequestOptional;
+    const read = vi.spyOn(handoff, "readHandoffRequestOptional").mockImplementation(async (source) => {
+      if (++readCount === 2) { reading.open(); await finishRead.held; }
+      return original(source);
+    });
+    const adapter = vi.spyOn(ClaudeAgentAdapter.prototype, "singleCall").mockImplementation(async (call) => {
+      await reading.held;
+      await replaceSource(join(call.runDir, ".."));
+      return { output: { answer: "fixture" }, tokenUsage: 15, usageEvidence: null };
+    });
+    let lost = false;
+    let outcome: Promise<unknown> | undefined;
+    try {
+      const w = await world("hang", {}, undefined, { onSourceGone: () => { lost = true; } });
+      outcome = w.worker.then(() => null, (error: unknown) => error);
+      await expect.poll(async () => lost || (await tree(w.sourceDir)).includes("control/phases-completed.json")).toBe(true);
+      expect(await tree(w.sourceDir)).toEqual(["replacement"]);
+      finishRead.open();
+      expect(await outcome).toMatchObject({ message: "control-source-dir-gone" });
+      expect(await readFile(join(w.sourceDir, "replacement"), "utf8")).toBe("unrelated source\n");
+    } finally {
+      finishRead.open();
+      await outcome;
+      adapter.mockRestore();
+      read.mockRestore();
+    }
+  });
+
+  it("keeps observing source loss after it latches a handoff", async () => {
+    const finishCall = latch();
+    let activeSignal: AbortSignal | undefined;
+    let losses = 0;
+    const adapter = vi.spyOn(ClaudeAgentAdapter.prototype, "singleCall").mockImplementation(async (call) => {
+      activeSignal = call.signal;
+      await finishCall.held;
+      throw new Error("fixture released");
+    });
+    let outcome: Promise<unknown> | undefined;
+    try {
+      const w = await world("hang", {}, undefined, { onSourceGone: () => { losses += 1; } });
+      outcome = w.worker.then(() => null, (error: unknown) => error);
+      await expect.poll(() => activeSignal !== undefined).toBe(true);
+      expect(await requestHandoff(w.envelope, request())).toMatchObject({ kind: "latched" });
+      await expect.poll(() => activeSignal?.aborted).toBe(true);
+      const before = await tree(w.sourceDir);
+      const accepted = await readFile(join(w.sourceDir, "control/accepted.json"));
+      const original = await replaceSource(w.sourceDir);
+      await expect.poll(() => losses).toBe(1);
+      const foreign = `${w.sourceDir}.replacement`;
+      await rename(w.sourceDir, foreign);
+      dirs.push(foreign);
+      await rename(original, w.sourceDir);
+      finishCall.open();
+      expect(await outcome).toMatchObject({ message: "control-source-dir-gone" });
+      expect(await tree(w.sourceDir)).toEqual(before);
+      expect(await readFile(join(w.sourceDir, "control/accepted.json"))).toEqual(accepted);
+      expect(await tree(foreign)).toEqual(["replacement"]);
+      expect(losses).toBe(1);
+    } finally {
+      finishCall.open();
+      await outcome;
+      adapter.mockRestore();
+    }
+  });
   it("W1 + W5: books the call's output, call record, usage and stop proof, and writes nothing else", async () => {
     const w = await world("script", { "single-call": { output: { answer: "forty-two" } } });
     await w.worker;
