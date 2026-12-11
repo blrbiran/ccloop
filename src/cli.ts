@@ -10,6 +10,7 @@ import { readAgentsTable } from "./agents/table.js";
 import { AgentError, agentSelectionSchema } from "./agents/types.js";
 import type { AgentsTableV1 } from "./agents/types.js";
 import { runControlCommand } from "./control/command.js";
+import { runEvidenceReader } from "./control/evidenceReaderV1.js";
 import { loadContract } from "./contract/loadContract.js";
 import { resumeLoop } from "./controller/resumeLoop.js";
 import { ensureFreshRunDir } from "./persistence/fileStore.js";
@@ -325,6 +326,7 @@ export function registerStopHandlers(
 export async function main(argv: string[]): Promise<number> {
   try {
     if (argv[0] === "control") {
+      if (argv[1] === "evidence-reader") return await runEvidenceReader(argv.slice(1), process.stdin, process.stdout);
       // Decode once over all the bytes: a per-chunk decode turns a multibyte character split across a pipe chunk into U+FFFD.
       const chunks: Buffer[] = [];
       for await (const chunk of process.stdin) chunks.push(chunk as Buffer);

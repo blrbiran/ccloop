@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { FAILURE_CAUSES } from "../runtime/failureCause.js";
 import { toolRulesReportSchema } from "./toolRulesReport.js";
 import {settleSavedResult,readSavedResultSettlement,savedResultSettlementSchema} from "./settleSavedResult.js";
@@ -32,7 +33,7 @@ import { byModelSchema, usagePhaseSchema } from "./usage.js";
 import { attemptRecordSchema } from "./attemptRecord.js";
 
 export interface ControlCommandResult {
-  code: number;
+  code: 0 | 1 | 2;
   stdout: string;
   stderr: string;
 }
@@ -300,17 +301,38 @@ const METHODS = new Set<ControlMethodV1>([
   "settle-lost-worker",
 ]);
 
-async function parseCommand(argv: string[]): Promise<{ method: ControlMethodV1; agentsTablePath: string }> {
-  const method = argv[0] as ControlMethodV1 | undefined;
-  if (method === undefined || !METHODS.has(method)) throw new Error("control-command-invalid");
+const EVIDENCE_READER_CAPABILITY = "evidence-reader-capability";
+type UnaryMethod = ControlMethodV1 | typeof EVIDENCE_READER_CAPABILITY;
+
+export function controlAgentsPath(argv: string[]): string {
+  if (argv.length !== 3 || argv[1] !== "--agents") throw new Error("control-command-invalid");
+  return argv[2]!;
+}
+
+async function parseCommand(argv: string[]): Promise<{ method: UnaryMethod; agentsTablePath: string }> {
+  const method = argv[0] as UnaryMethod | undefined;
+  if (method === undefined || (method !== EVIDENCE_READER_CAPABILITY && !METHODS.has(method))) {
+    throw new Error("control-command-invalid");
+  }
   if (method === "features" && argv.length === 1) return { method, agentsTablePath: "" };
   // Agent selection (2026-09-26), spec §4.5: `--agents <table>` is the only form; `--adapter`/`--adapter-config`
   // are no longer accepted. Every method checks the path's shape; only capabilities and accept read the table
   // (spec §4.2, I4: a broken table must not block collecting a run already in flight).
-  if (argv.length !== 3 || argv[1] !== "--agents") throw new Error("control-command-invalid");
-  const agentsTablePath = argv[2]!;
+  const agentsTablePath = controlAgentsPath(argv);
   await assertAgentsTablePath(agentsTablePath);
   return { method, agentsTablePath };
+}
+
+const emptyRequest = z.object({}).strict();
+const buildIdentity = z.object({ commit: z.string().regex(/^[a-f0-9]{40}$/) });
+
+export async function evidenceReaderIdentity(): Promise<{ protocol: 1; commit: string }> {
+  try {
+    const { commit } = buildIdentity.parse(JSON.parse(await readFile(new URL("../../build-info.json", import.meta.url), "utf8")));
+    return { protocol: 1, commit };
+  } catch {
+    throw new Error("control-evidence-reader-build-invalid");
+  }
 }
 
 async function tableView(agentsTablePath: string): Promise<unknown> {
@@ -417,23 +439,31 @@ function validateResponse(method: ControlMethodV1, value: unknown, protocol = 3)
   }
 }
 
-export async function runControlCommand(
-  argv: string[],
-  stdin: string,
-  deps: ControlCommandDeps = {},
-): Promise<ControlCommandResult> {
-  try {
-    const command = await parseCommand(argv);
-    let raw: unknown;
+export function runControlCommand(argv: string[], stdin: string, deps: ControlCommandDeps = {}): Promise<ControlCommandResult> {
+  return runControlPayload(argv, () => {
     try {
-      raw = JSON.parse(stdin) as unknown;
+      return JSON.parse(stdin) as unknown;
     } catch {
       throw new Error("control-json-invalid");
     }
-    const payload = parseControlRequest(command.method, raw);
-    const request = attachControlMethod(command.method, payload);
-    const value = await (deps.handle ?? defaultHandler)(request, { agentsTablePath: command.agentsTablePath });
-    const validated = validateResponse(command.method, value, "input" in request && "protocol" in request.input ? request.input.protocol : 3);
+  }, deps);
+}
+
+// The reader enters after JSON decoding. Both paths still check argv, then the same request and response on every read.
+export async function runControlPayload(argv: string[], readPayload: () => unknown, deps: ControlCommandDeps = {}): Promise<ControlCommandResult> {
+  try {
+    const { method, agentsTablePath } = await parseCommand(argv);
+    const raw = readPayload();
+    let validated: unknown;
+    if (method === EVIDENCE_READER_CAPABILITY) {
+      if (!emptyRequest.safeParse(raw).success) throw new ControlProtocolError("control-request-invalid");
+      validated = await evidenceReaderIdentity();
+    } else {
+      const payload = parseControlRequest(method, raw);
+      const request = attachControlMethod(method, payload);
+      const value = await (deps.handle ?? defaultHandler)(request, { agentsTablePath });
+      validated = validateResponse(method, value, "input" in request && "protocol" in request.input ? request.input.protocol : 3);
+    }
     const stdout = `${JSON.stringify(validated)}\n`;
     if (Buffer.byteLength(stdout) > MAX_CONTROL_BYTES) {
       throw new ControlProtocolError("control-response-too-large");
