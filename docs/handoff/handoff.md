@@ -44,7 +44,13 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 
 > **Orca 会话 `74135111`（2026-12-03 晚）：** 本仓发布的是 `fix(control): collect judges the worker's liveness before it reads the run … (#273)`，作为 Orca repin 的锚点，不是 handoff 提交。远端 `/usr/bin/git ls-remote` 现测；Orca 合入／面板安装状态见其 handoff §3.最新。历史 `5d3d0c09`、`c9926f89` 的推送与旧 pin 可从本文历史取回。Orca 真 ccloop E2E 的 `ORCA_CCLOOP_BIN` 用 **pin 检出构建的 realpath**（`/tmp` 软链会被拒）；重建：本仓 `git clone --local`、checkout pin、Node 22 下 `npm ci && npm run build`。Orca 从 `ccloop/test-outcomes` 读取失败身份，node:test spec 已覆盖。
 
-### 最新（2026-12-09 第九轮，Orca 会话 `5a6f4859`）—— source 目录消失的 worker 自行退出；测试套件泄露守卫；`npm test` 先 build；测试构造器；Orca 已 repin
+### 最新（2026-12-11，Orca 会话 `cf39e14b`）—— #644：handoff 后继续观察源目录；单次调用与 loop 共用失权和封存规则
+
+- `fix(control): keep worker source ownership through settlement (Orca #644)` 已快进本地 main。替换原来两份截止/收尾：handoff 一旦确认或进入发布就不再读请求，但同一 observer 到退出仍检查源 dev:ino。已失权后归还原目录也不再写；迟到的登记仍拒发 prompt，但不能重开 deadline 或改已定终态。无协议、账本、provider 与既有判据改写。**边界**：只在具名 worker 写入步骤核身份，不是跨多文件 helper 的原子围栏，不保证清理所有 provider 自有输出。
+- 先在旧 worker 见两红：替换根收到 phase count／证据／usage、handoff 已 abort 后不报失权。复审另打红 loop count 后的用量写、迟到登记改失败为 partial、初始不存在还去 claim；均绿。五条克隆变异各打红自己的判据，两份 diff 字节数均为 0。最终冻结候选 39 文件／226 过；合后 225 过／1 条红，`ompVerificationOnlyRecovery`「rejects a fake published parent or tree…」30 s 超时。保留该红；本地 main 与父树分别定点重跑同一判据各过，**是重跑、不是整门**。日志 `/tmp/644-worker-lifecycle-{final,main}-gate.log`、`/tmp/644-worker-baseline-ktjbqgyl/{main,baseline}-omp.log`。
+- 此修复未混入 S14 pin。Orca 这轮独立用已发布 `feat(control): serve bounded ordered reads for one evidence report (Orca #644)` 做本地 repin 与真实制品资格；默认 unary，不上线。Orca §3.最新／master §9.18 记录配对与余项。
+
+### 上一轮（2026-12-09 第九轮，Orca 会话 `5a6f4859`）—— source 目录消失的 worker 自行退出；测试套件泄露守卫；`npm test` 先 build；测试构造器；Orca 已 repin
 
 - **为什么**：Orca 现场看到 34 个孤儿 `worker.js`（ppid 1，各 0.5–0.8% CPU，最老 6 天），全部来自本仓 `tests/control/taskResultFixture.ts` 的 `/private/tmp/results-task2-*`，且 source 目录都已删除。另一 agent 用 inspector 现场取证：它们加载的 `worker.js` **不含** `fix(control): a failed worker stops its handoff-request watcher and exits`（2026-12-08）——测试跑的是**过期 dist**（门不重建 dist）。人已 `pkill` 掉，现存 0。
 - **改了什么**（提交主题行）：
@@ -260,6 +266,7 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 
 # 📌 Orca 那条线（单节滚动 —— 每轮就地更新、不新增 Orca 章节）
 
+- **Orca #644（2026-12-11，Orca 会话 `cf39e14b`）**：本仓 worker 生命周期已合本地 main，按上方最新节看合后门；S14 已发布的读端和新 worker 是两笔，Orca 隔离 repin 只选前者。打包后的 default、opt-in、阻塞 reader 排空与回切见 Orca §3.最新；仍不缓存 live `collect`、不切账本。
 - **Orca #644（2026-12-11，Orca 会话 `ee3ad0ac`）**：Orca S14-1、S14-2 报告绑定与 **opt-in** 证据读客户端都已合入 Orca `main`（默认仍逐项 unary，`ORCA_EVIDENCE_READER=1` 才尝试会话；service 环境尚未捕获该变量）。本仓 `feat(control): serve bounded ordered reads for one evidence report (Orca #644)` 已合入 main 并已在其 `origin/main`（只读 `ls-remote` ＋ `merge-base --is-ancestor` 核过；推送途中的 TLS 失败与一次被闸门拒绝的直连 SSH 尝试都不构成未发布证据）。独立 capability 与短命 reader 支持同一报告 2–8 有序项、逐项重走 unary 校验、禁止预读；strict `features`／live `collect` 不变；复审补了 stdin 失败后不再消费同块缓冲请求。冻结与合后门均 64 文件／653 过（Node 22.23.4/npm 10.9.9）。Orca 侧同一精确构建五组交替 Flow 两臂全过，墙钟 p50 13.48→10.96 s、CPU 16.04→12.99 s、普通证据相关子进程 30–50→8–9；旧 pin 开 flag 时 0 会话、30 次 unary。**Orca 的 pin 仍是旧提交，未 repin、未部署**；原隔离 pin 回切只证包身份，不证线上 loaded/build 与排空。不缓存 live `collect`、不切账本/索引，`contextUsage` 合同改前先同步 Orca。细节看 Orca handoff §3.最新。
 - **Orca #644（2026-12-08 第二至四轮，会话 `fe168f21`、`35a11b41`、`de02cde1`）**：本仓**产品零改动、未 repin**（pin 仍 `81ab130`）。第三轮同样未动本仓：D（减 `writeRunState` 整份重写次数）按下述数字排在 Orca 读路径与 SyncSkill 之后，未开工。**#654/#655 的 writer 切换已被实测裁定为「不切」**，取代上一轮「排在 Orca 之后、要人裁」的排序结论——理由不是排期，是**数字**：Orca `docs/research/2026-12-08-ccloop-write-cost-at-equal-durability.mjs`（Node v24.22.3）在**同等耐久**下量到本仓今天的两条写路径 `writeFile+rename`（`writeRunState`，无 fsync）p50 0.20–0.27 ms、`appendEvent` 0.04–0.05 ms；SQLite 单事件事务 DELETE+NORMAL 0.37–0.39 ms、WAL+FULL 0.09–0.10 ms。原先引用的「SQLite 0.14 ms vs 文件 22–27 ms」是**含 fsync 的提交对从不 fsync 的写**（`src/persistence/fileStore.ts` 自己注明零 fsync），所以它不是提速证据。若要做，顺序是先减 `writeRunState` 的整份重写次数（**6 个调用点，全部经 `controller/ownedRunStateWriter.ts`**），再谈耐久契约（那是另一个决定、另一套测量与判据）。`storageFormat` 读取器（`src/control/store.ts`）保留为将来那道缝，**不启用**。Orca 侧本轮其余：membership 索引已**默认开**（Orca `f9aa8361`，以已部署发行 944fc9a9 为回退目标的 macOS＋Linux 演练为据）、第四轮 open 增量＋Web 切换与 A0' 一起发版、真面板已换新版（本仓不受影响），S5 旧 round 已退役（净 −3,618 行），详见 Orca handoff §3.最新。
 
