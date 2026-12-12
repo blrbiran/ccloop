@@ -1,11 +1,11 @@
 # ccloop
 
-A **loop controller at L2 autonomy**: you write a **contract** that states the goal, the boundaries and the acceptance
-criteria, and ccloop runs *plan → execute → verify* until the run reaches a terminal state, writing its state and
-evidence to disk as it goes.
+ccloop runs a coding task through **plan, execute and verify** with Claude Code, Codex or oh-my-pi. You supply a
+contract that defines the goal, allowed changes, budget and acceptance checks. ccloop runs each attempt in an
+isolated Git worktree and saves the state, usage and verification evidence for review and recovery.
 
-It does not write code and does not decide what is right — the **adapter** (a child process, usually `claude -p`) does
-the work. ccloop owns the loop, the budget, isolation, crash recovery, ownership arbitration and the evidence trail.
+Use it from the CLI for a single task or through the control protocol from an orchestrator such as
+[Orca](https://github.com/blrbiran/Orca).
 
 > **Status**: V1, `private: true`, not published to npm. macOS and Linux only.
 
@@ -37,10 +37,12 @@ Three separations:
 
 ## 2. Install
 
+Use Node.js 22 or newer, Git and at least one supported agent CLI for live runs.
+
 ```bash
-cd /path/to/ccloop
-npm install
-npm run build          # produces dist/cli.js
+git clone https://github.com/blrbiran/ccloop.git
+cd ccloop
+npm ci                  # prepare builds dist/cli.js
 ```
 
 Then either run it directly, or use the development path (no build):
@@ -62,7 +64,8 @@ Self-check:
 
 ```bash
 npm run typecheck
-npm test              # vitest run
+npm test              # builds dist and tests the files affected by your changes
+npm run test:full     # runs the full suite
 ```
 
 ---
@@ -337,7 +340,7 @@ when a red run's failing tests cannot be read, it passes only if the change touc
 read from git, never from the agent's reported `changedFiles`: `git diff --name-only <run base>` plus untracked files,
 where the run base is the commit the run's first attempt started from (`intermittent-check-base.json`, §8).
 
-Failing tests are read from the runner's default output: node:test TAP, vitest, jest and pytest (`src/testOutcomes/`).
+Failing tests are read from node:test's TAP and spec reporters, Vitest, Jest and pytest (`src/testOutcomes/`).
 A check that passes this way passes in the same attempt; a rejection keeps its category (`required-check-failed`) and
 `safeToRetry`, with one evidence line naming why. Each judged check is recorded in `verify.json` as `checkOutcomes`
 (command, exits, verdict, classification, failing tests, the owned ones, touched test files); ccloop writes that field
@@ -457,8 +460,8 @@ Each plan / execute / verify is a separate OMP print call. ccloop passes the pha
 skills and sessions off; plan and verify may only read / grep / glob, while execute may also edit / write / bash. Even
 if OMP tends to finish the whole task, it must stop after this phase's JSON answer: extra continuation, a disabled tool
 or a model switch in the event stream is refused. plan and verify are refused if they move HEAD or a git-visible file;
-execute is refused if it commits on its own or moves HEAD. Execute's self-reported `changedFiles` must match the
-git-visible changes exactly, rename sources and targets included, and only then is the path policy applied.
+execute is refused if it commits on its own or moves HEAD. ccloop uses Git's observed changes to apply path policy.
+If the reported file list differs, ccloop records the discrepancy in `changed-files-difference.json`.
 
 OMP usage is the sum of input, output, cacheRead and cacheWrite of every complete assistant message; an interrupted call
 with only partial messages leaves usage unknown, and the lower bound is not reported as a known total. A zero-cost
@@ -488,9 +491,9 @@ worth naming:
 
 ## 7. The control protocol
 
-`control` is a local JSON-over-stdio boundary for an external controller such as Orca. The authoritative definitions are
-in `src/control/protocol.ts`; `docs/control-protocol-v1.md` is the published v1 description. Orca starts runs with a
-protocol 3 envelope.
+`control` is a local JSON-over-stdio boundary for an external controller such as Orca. See the
+[published v1 description](docs/control-protocol-v1.md) for the original methods and
+[the current schemas](src/control/protocol.ts) for protocol 3 and 4 run envelopes.
 
 ```bash
 echo '{}' | node dist/cli.js control features
@@ -692,7 +695,7 @@ step 4 (2026-10-01). The test suite spends nothing because it points the agents 
 codex; **make sure you can afford its token spend first**.
 
 ```bash
-npm install && npm run build
+npm ci
 PRIV=$(cd "$(mktemp -d)" && pwd -P)       # the table must be on its own realpath
 RUN_DIR="$PRIV/runs/run-1"
 
@@ -733,7 +736,7 @@ To use claude instead: add a claude installation to the table and change `agent`
 - **`ls` reports observations, not conclusions.** Do not read `eligibleForContinuation=true` as "safe to continue".
 - **ccloop does not estimate cost.** It records the usage an adapter reports; when there is none it records "not
   available" rather than guessing.
-- The whole suite is currently green on macOS; **Linux has known failures** — see `docs/handoff/handoff.md`.
+- See [the handoff](docs/handoff/handoff.md) for recorded platform-specific test results and open failures.
 
 ---
 
