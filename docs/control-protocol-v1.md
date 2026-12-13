@@ -72,3 +72,77 @@ The protocol owns `sourceDir/control/`. Newly created control directories use mo
 Durable replacement is: create an exclusive temporary file in the destination directory, write, fsync the file, rename over the destination, then fsync the directory. Accepted/config/envelope records are durable before spawn; handoff requests are durable before acknowledgement; usage, evidence, candidate, and worker seal are independently durable. A successful response is formatted only after the method handler returns a schema-valid value.
 
 The protocol deliberately stops at ccloop's producer boundary. Orca independently archives and re-reads evidence, captures its snapshot, commits the authoritative checkpoint, publishes D3 projections, and only then may authorize cleanup or a new continuation run. ccloop never deletes `sourceDir` or claims that its candidate alone is recoverable authority.
+
+## Current CLI and protocol extensions
+
+`control` is a local JSON-over-stdio boundary for an external controller such as Orca. The original v1 description above records the initial methods. See the
+[current schemas](../src/control/protocol.ts) for protocol 3 and 4 run envelopes.
+
+```bash
+echo '{}' | node dist/cli.js control features
+echo '{"agent":{"agent":"codex","model":"<model>"}}' \
+  | node dist/cli.js control capabilities --agents /abs/private/agents.json
+```
+
+- The method is an argument: `control <method> --agents <table>`. `features` is the one method that takes no table
+  (`control features`), because it must answer even when the table is broken.
+- Stdin holds exactly one JSON value (the method's strict payload; the method name is not repeated). A successful
+  response is one compact JSON value and a newline; diagnostics go to stderr only.
+- Exit codes: `0` the response passed its method's response schema; `2` a named protocol or agent refusal (for example
+  `control-request-invalid`, `control-method-unavailable`, `agent-version-drift`); `1` malformed CLI/JSON, IO failure,
+  handler failure or an invalid handler response.
+
+### Methods
+
+| Method | Payload | Answers |
+|---|---|---|
+| `features` | `{}` | `{"protocol":1,"tokenPolicy":"optional-v1","savedResultRecovery":"v1","agentInstallationUpdate":"v1","transcripts":"v1","attemptRef":"v1","memory":"v1"}` |
+| `capabilities` | `{"agent": <selection or null>}` | the protocol and capability record, including the selection and `configHash` |
+| `models` | `{"installation": <id>, "refresh": <bool>}` | that installation's model catalog |
+| `agent-installation-observe` / `-preview` / `-apply` | observation, preview, or apply request | what the installation is, a proposed change, and a receipt |
+| `accept` | a start envelope | `absent`, `accepted` (execution id and sealed config hash), `unknown`, or `stopped` (with evidence) |
+| `inspect` | a start envelope | the same execution status |
+| `handoff` | `{"input": <envelope>, "request": <handoff request>}` | `latched` or `complete` |
+| `collect` | `{"input": <envelope>, "afterSeq": <n>}` | new usage events, candidate, terminal state, progress, and the optional fields in [additional collect fields](#additional-collect-fields) |
+| `read-evidence` | `{"input": <envelope>, "ref": <artifact ref>}` | the referenced bytes, base64 |
+| `task-results` / `read-task-result-evidence` | an envelope (and a ref) | the task result read model and its evidence |
+| `saved-result-*` | see [the schemas](../src/control/protocol.ts) | source eligibility, settlement, evidence |
+
+### Start envelope fields
+
+Besides the contract, target, base and source directory:
+
+- `priorFailures` — up to three earlier failures, oldest first, for this run's plan and execute.
+- `operatorNote` — the person's note for **plan and execute only** (verify never gets it). `text` is 1–4096 UTF-8
+  bytes; `scope` is `next-attempt` or `remaining-attempts`. `remaining-attempts` reaches every attempt. `next-attempt`
+  reaches the first attempt this run plans or executes; a continuation that resumes at verify passes it on to the next
+  attempt, because the resumed attempt's plan and execute do not run again.
+- `additionalRepos` — one `{key, targetRepo, base}` per extra repository, in contract order. When present, its keys are
+  exactly the contract's `additionalRepos` keys.
+- `skillPluginDir` (claude), `codexSkillsDir` (codex) or `ompSkillsDir` (omp) — at most one; an invalid snapshot or a
+  kind mismatch is refused before anything is persisted.
+
+A saved-result recovery (`mode: "verify-saved-result"`) builds no prompt, so it takes neither `priorFailures` nor an
+operator note.
+
+### Additional `collect` fields
+
+Top-level fields, each absent when it does not apply, so a caller that predates them sees no new bytes:
+
+- `decisions` and `debug` — what the collected candidate's attempt reported, carried opaquely.
+- `flow` — Orca's flow-step report, read the same way.
+- `failureCause` — why the run failed or was exhausted, present iff there is a terminal state that carries one.
+- `toolRules` — the run's tool-rule report, present iff the contract has rules and `run/tool-rules.json` exists.
+- `transcripts` — one entry per agent call ([live transcripts](#live-transcripts)).
+- `dirs` — one entry per extra repository, in contract order: `{key, resultRepo, changedPaths, attemptSha}`.
+  `changedPaths` is ccloop's own observation of the current attempt (`[]` before there is one); `attemptSha` is null
+  before the attempt is published, and after a crash resume (which writes no `commits.json`).
+
+### Live transcripts
+
+Each adapter call writes `transcript.jsonl` in its own evidence directory, capped at 128 MiB per call (an oversized or
+unterminated line is replaced by a marker line). `collect` lists calls as `{attempt, phase, seq, path, bytes, final,
+truncatedAt}`: `path` is relative to `<sourceDir>/run`, `seq` is the call's 1-based order within its phase, `truncatedAt`
+names the byte at which recording stopped, and `final` means the call wrote `outcome.json`, the run is terminal, or a
+stop proof exists — so a call whose worker died does not read as live forever. Listing never follows a symlink and never
+leaves the run directory. ccloop does not copy the bytes: the caller reads the file itself.

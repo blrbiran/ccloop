@@ -1,0 +1,40 @@
+{
+  "objective": {
+    "taskId": "first-run",
+    "goal": "Change greeting.txt from Hello, world! to Hello, ccloop!, followed by one newline.",
+    "successCondition": "sh check.sh passes and greeting.txt is the only file changed.",
+    "nonGoals": ["Changing the check script or Git configuration."]
+  },
+  "context": {
+    "repoPath": "./repo",
+    "targetPaths": ["greeting.txt"],
+    "buildTestCommands": ["sh check.sh"],
+    "constraints": ["Edit only greeting.txt and leave the change uncommitted."]
+  },
+  "executionPolicy": {
+    "autonomyLevel": "L2",
+    "maxAttempts": 1,
+    "perAttemptTimeoutMs": 60000,
+    "totalRuntimeBudgetMs": 120000,
+    "tokenBudget": 50000,
+    "worktreeRequired": true,
+    "partialOutcomeRecoveryWindowMs": 1000
+  },
+  "safetyPolicy": {
+    "allowlistPaths": ["greeting.txt"],
+    "denylistPaths": ["check.sh"],
+    "maxFilesTouched": 1
+  },
+  "verification": {
+    "verifierType": "command",
+    "requiredChecks": ["sh check.sh"],
+    "rejectOn": ["greeting.txt differs from the expected bytes"],
+    "evidenceRequired": ["command output"]
+  },
+  "escalationAndExit": {
+    "escalationTargets": ["human"],
+    "pauseOn": ["missing information"],
+    "stopOn": ["budget exhausted"],
+    "terminalStates": ["succeeded", "blocked_waiting_human", "exhausted", "cancelled", "failed"]
+  }
+}
