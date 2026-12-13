@@ -24,6 +24,21 @@ contract.json ──▶ ccloop run ──▶ plan → execute → verify ──�
 - **Run a coding task locally.** Use the standalone CLI when you want an agent to work within a defined scope and leave a diff and check results you can review.
 - **Integrate a controller.** An orchestrator such as Orca can use ccloop's JSON-over-stdio interface to start runs, collect evidence and manage handoffs. [Orca](https://github.com/blrbiran/Orca) · [Control protocol](docs/control-protocol-v1.md)
 
+## For agents and automation
+
+- **Define the work.** Start with the [example contract](examples/v1/first-run-contract.json) and the
+  [contract schema and rules](docs/reference.md#writing-a-contract). Set explicit write scope, budgets and acceptance
+  checks before starting a run. Use the [agent table and selection file](docs/reference.md#the-agents-table-and-the-selection-file)
+  to pin the agent configuration.
+- **Read the terminal evidence.** For standalone `run`, record the exit code and parse `loop-state.json` in the
+  explicit `--run-dir`. For a successful attempt, read `attempts/<n>/verify.json` for approval and check evidence,
+  then inspect the published Git ref for the actual change. An interrupted or failed attempt may not have produced
+  verification evidence. See the [run directory layout](docs/operations.md#the-run-directory).
+- **Integrate through the protocol.** Start with the [no-model `control features` check](#check-the-install-without-a-model):
+  require exit `0` and parse stdout as one JSON object with `protocol: 1`. It needs no run directory, agents table or
+  credentials. For real runs, use [the control protocol](docs/control-protocol-v1.md#current-cli-and-protocol-extensions)
+  for envelope schemas, exit codes and `collect`/evidence reads. Execution acceptance is not a terminal result.
+
 ## Install
 
 Use Node.js 22 or newer and Git on macOS or Linux. Run this from a checkout of ccloop. V1 is private to npm and installed from source.
