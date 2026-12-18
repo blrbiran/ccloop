@@ -302,4 +302,4 @@ npm run test:full     # runs the full suite
 | The control protocol | [Protocol docs](control-protocol-v1.md) and [schemas](../src/control/protocol.ts) |
 | The codex adapter | [Codex adapter](codex-adapter.md) and [source](../src/runtime/codex/) |
 | Background on loop engineering | [Loop engineering](ref/LoopEngineering.md) and [how to stop](ref/loop-how-to-stop.md) |
-| This repository's collaboration rules | [CLAUDE.md](../CLAUDE.md) |
+| This repository's collaboration rules | [AGENTS.md](../AGENTS.md) |
