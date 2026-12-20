@@ -30,14 +30,12 @@ Use me for: classification, drafting, summarization, extraction.
 Do NOT use me for: routing, retries, deterministic transforms.
 If code can answer, code answers.
 
-## Rule 6 — Context budgets are not advisory
-The task and session thresholds (T1 and T2) are Orca's: see Orca's `.orca/level.json` and the defaults in Orca's `src/level/config.ts`. Do not copy the numbers here.
+## Rule 6 — Context thresholds are checkpoint triggers
+The thresholds (T1 and T2) are the person's, not this repository's: `~/.orca/dev/level.json` (or `$ORCA_DEV_DIR/level.json`), with the defaults in Orca's `src/level/config.ts`. Do not copy the numbers here. When Orca is installed, `.claude/settings.json` runs Orca's level hook; at each threshold write the checkpoint it asks for (it lands in this repository's `.git/orca/checkpoints/`, never in a commit); past T2, also tell the person once. Then keep working: start a new session only when the person asks or when you can no longer describe the current state (Rule 10).
 
 **The unit is context-window occupancy, not cumulative tokens consumed.** The two differ by orders of magnitude. The budget table in `docs/handoff/handoff.md` once read this rule as cumulative spend and declared a session far over Rule 6; the reading was wrong, not the number. Read as window occupancy, the task threshold matched the measured comfortable range.
 
 **Cumulative spend is a different number**: copy only what the tool reports; if it is unavailable, say so (Rule 14).
-
-If approaching budget, summarize and start fresh. **Surface the breach. Do not silently overrun.**
 
 ## Rule 7 — Surface conflicts, don't average them
 If two patterns contradict, pick one (more recent / more tested).
