@@ -42,7 +42,7 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 
 ## 当前状态
 
-> **Orca 滚动说明（就地替换，不累加；最近一次：2026-12-22 会话 `49039e43`）：** 本仓只更新交接，运行时和通信协议不变，Orca 未 repin；固定版本以 Orca `package-lock.json` 为准。Orca 侧范围与真跑待办见文末滚动段。按人的水位写 `.git/orca/checkpoints/`（不提交）；提交前核 hooks，有 `node_modules` 软链时明确暂存文件。配对 E2E 在本仓的 `git clone --local` 副本检出 pin，用 Node 22 构建，`ORCA_CCLOOP_BIN` 指向 `dist/cli.js` 的真实路径。Orca 从 `ccloop/test-outcomes` 读失败身份。旧轮详情看本文提交历史。
+> **Orca 滚动说明（就地替换，不累加；最近一次：2026-12-23 会话 `e9fcad69`）：** 本仓只更新交接，运行时和通信协议不变，Orca 未 repin；固定版本以 Orca `package-lock.json` 为准。Orca 侧范围与真跑待办见文末滚动段。按人的水位写 `.git/orca/checkpoints/`（不提交）；提交前核 hooks，有 `node_modules` 软链时明确暂存文件。配对 E2E 在本仓的 `git clone --local` 副本检出 pin，用 Node 22 构建，`ORCA_CCLOOP_BIN` 指向 `dist/cli.js` 的真实路径。Orca 从 `ccloop/test-outcomes` 读失败身份。旧轮详情看本文提交历史。
 
 ### 最新（2026-12-11，Orca 会话 `cf39e14b`）—— #644：handoff 后继续观察源目录；单次调用与 loop 共用失权和封存规则
 
@@ -266,7 +266,7 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 
 # 📌 Orca 那条线（单节滚动 —— 每轮就地更新、不新增 Orca 章节）
 
-- **Orca（2026-12-23，会话 `36606d77`；保留 `c943e3f0` 的实测）**：Orca #768/#771/#777、ccmem CLI 边界/#701/#767 已本地合入并验证；本仓产品零改动、未 repin，Orca pin 未动。Board 窄候选仍不合（回退设计三处未决）；#764 的取消与可信启动未实施——旧实测只证 saved-result aborted 后样例 PID 无活进程，普通 required-check 控制器返回 verifying 时两个夹具 PID 仍活，不证超时、重跑、跨平台或所有后代。Orca/SyncSkill/ccmem 的合后门与剩项见 Orca handoff §3.最新、§八；四仓收尾推送以 `ls-remote` 为准，#717/#762/#718 真 fan-out 仍等人登录、匹配制品和兼容快照。
+- **Orca（2026-12-23，会话 `e9fcad69`；保留 `c943e3f0` 的实测）**：本仓产品零改动、未 repin，Orca pin 未动。#764 的脚本误报已由 Orca 侧「测试改动只由需求评审判断」解决，不需要本仓配合；仍属本仓而未做的是**普通 required check 的取消**——旧实测只证 saved-result aborted 后样例 PID 无活进程，控制器返回 verifying 时两个夹具 PID 仍活，不证超时、重跑、跨平台或所有后代。#777 的评审拆半也只在 Orca 侧：它依赖本仓把输出截断报成 `codex-exit-error`＋固定 detail，omp 路径仍只报 `single-call-output-invalid`、没有原因，故不拆。剩项见 Orca handoff §3.最新、§八。
 - **Orca #644（2026-12-08 第二至四轮，会话 `fe168f21`、`35a11b41`、`de02cde1`）**：本仓**产品零改动、未 repin**（pin 仍 `81ab130`）。第三轮同样未动本仓：D（减 `writeRunState` 整份重写次数）按下述数字排在 Orca 读路径与 SyncSkill 之后，未开工。**#654/#655 的 writer 切换已被实测裁定为「不切」**，取代上一轮「排在 Orca 之后、要人裁」的排序结论——理由不是排期，是**数字**：Orca `docs/research/2026-12-08-ccloop-write-cost-at-equal-durability.mjs`（Node v24.22.3）在**同等耐久**下量到本仓今天的两条写路径 `writeFile+rename`（`writeRunState`，无 fsync）p50 0.20–0.27 ms、`appendEvent` 0.04–0.05 ms；SQLite 单事件事务 DELETE+NORMAL 0.37–0.39 ms、WAL+FULL 0.09–0.10 ms。原先引用的「SQLite 0.14 ms vs 文件 22–27 ms」是**含 fsync 的提交对从不 fsync 的写**（`src/persistence/fileStore.ts` 自己注明零 fsync），所以它不是提速证据。若要做，顺序是先减 `writeRunState` 的整份重写次数（**6 个调用点，全部经 `controller/ownedRunStateWriter.ts`**），再谈耐久契约（那是另一个决定、另一套测量与判据）。`storageFormat` 读取器（`src/control/store.ts`）保留为将来那道缝，**不启用**。Orca 侧本轮其余：membership 索引已**默认开**（Orca `f9aa8361`，以已部署发行 944fc9a9 为回退目标的 macOS＋Linux 演练为据）、第四轮 open 增量＋Web 切换与 A0' 一起发版、真面板已换新版（本仓不受影响），S5 旧 round 已退役（净 −3,618 行），详见 Orca handoff §3.最新。
 
 - **Orca #644（2026-12-06，会话 `2d3079f6` 续 `cb24af09`）**：本仓产品零改动、未 repin（发行 pin 仍是 `81ab130`）。Orca 候选分支 `644-artifact-restore-accept` 把基座补齐：制品带 lockfile 生产闭包＋`flows/builtin`/`skills/orca-control`、全文件集校验、精确 ccloop pin 身份（缺 `build-info.json` 拒 `release-pin-missing`）、激活记录原子切换与中断恢复、回退拒开不了当前 schema 的旧制品、restore 持锁＋manifest＋WAL 侧车同迁、验收并集单次组验证（30 任务 32,731→96 SQL）。**Orca main 已合入并已推（`ls-remote` 现核本地＝远端）**；真 launchd/systemd 回退演练、旧 round 退役仍等人。对 ccloop 的依赖不变：Orca 只用 `ccloop/test-outcomes`、`refs/ccloop/*`、精确 pin build；本仓 `build-info.json` 已满足 P0.1。ccloop 自己的 P0（artifact／health）与 #654/#655 writer 切换排序在 Orca 之后，详见 Orca handoff §3.最新与 §八。
