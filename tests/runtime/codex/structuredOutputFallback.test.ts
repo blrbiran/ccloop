@@ -62,14 +62,20 @@ describe("a codex phase whose --output-schema the provider refuses", { timeout: 
     expect(argvLines(w.marker)).toHaveLength(1);
   });
 
+  // Ruling: 2026-12-25 Orca session 83785f19, human 「这一轮批准改写所有必要的判据」: an `unexpected status 5xx` is a transient
+  // provider failure now (failureCause.ts), so the 500 is asked again -- with the schema each time. The call count alone
+  // used to stand for "no fall back"; the flag says it.
   it.each([
-    ["a 400 that is not about the response format", "unexpected status 400 Bad Request: {\"error\":{\"message\":\"Invalid value for 'model'.\"}}"],
-    ["a response-format complaint that is not a 400", "unexpected status 500 Internal Server Error: text.format backend unavailable"],
-  ])("does not fall back on %s", async (_name, message) => {
+    ["a 400 that is not about the response format", "unexpected status 400 Bad Request: {\"error\":{\"message\":\"Invalid value for 'model'.\"}}", 1],
+    ["a response-format complaint that is not a 400", "unexpected status 500 Internal Server Error: text.format backend unavailable", 4],
+  ])("does not fall back on %s", async (_name, message, calls) => {
     vi.stubEnv("FAKE_CODEX_FORMAT_MESSAGE", message);
     const w = await phaseWorld("format-refused");
     await failure(w.adapter.plan(w.context));
-    expect(argvLines(w.marker)).toHaveLength(1);
+    const lines = argvLines(w.marker);
+    expect(lines).toHaveLength(calls);
+    // mutation: fall back on any status that names text.format -> a call without the flag, red
+    for (const line of lines) expect(line).toContain("--output-schema");
   });
 
   it("falls back once only: a prompt-mode call that fails too ends the phase with that failure", async () => {
