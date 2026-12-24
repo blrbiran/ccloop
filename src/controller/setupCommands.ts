@@ -197,6 +197,9 @@ async function runOne(command: string, cwd: string, logDir: string, index: numbe
         killGroup();
         const end = await ended.catch(() => null);
         if (recorded) await writePrivateJson(processDir, "outcome.json", { code: end?.code ?? null, signal: end?.signal ?? null, refused: true });
+        // The abort's kill can land before the identity is read; it is then the handoff, not a failed command the attempt
+        // would go on from. (The time limit's kill is told apart by the deadline in runSetupCommands.)
+        if (!recorded && aborted) throw abortError(signal?.reason);
         throw error;
       }
       gate.end("\n");

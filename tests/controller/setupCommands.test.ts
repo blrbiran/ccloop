@@ -100,6 +100,17 @@ describe("runSetupCommands", () => {
     expect(existsSync(join(root, "lock.json"))).toBe(false);
   });
 
+  // Seen red under load in the gate of 2026-12-25: the kill landed before the process's identity was read, and the setup
+  // was "failed" -- which the attempt goes on from, past the handoff.
+  // mutation: drop the `!recorded && aborted` line -> `error=setup-process-identity-unavailable`, red
+  it("a handoff that lands before the setup's process is identified is still a handoff, not a failed command", async () => {
+    const { root, logDir } = await repo();
+    const controller = new AbortController();
+    const abortOnceStarted = (): void => { if (existsSync(join(logDir, "setup-1.log"))) setTimeout(() => controller.abort(), 1); else setImmediate(abortOnceStarted); };
+    abortOnceStarted();
+    await expect(runSetupCommands(["sleep 5"], root, logDir, controller.signal, 10_000)).rejects.toMatchObject({ name: "AbortError" });
+  });
+
   // Orca spec 2026-12-24-checks-decide §2 P4: macOS's /etc/profile would put /usr/bin before the caller's directories.
   it("a command finds programs in the order of the PATH it inherits, with no login profile", async () => {
     const { root, logDir } = await repo();
