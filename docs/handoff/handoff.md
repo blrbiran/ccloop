@@ -42,7 +42,7 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 
 ## 当前状态
 
-> **Orca 滚动说明（就地替换，不累加；最近一次：2026-12-24 会话 `0bf4bcd6`）：** 本仓代码已全部进 Orca 的 pin（以 Orca `package-lock.json` 为准）。新增两笔：实时上限停止时，记录写当时据以停止的上限；提示词不再向 agent 要 `undo`。按人的水位写 `.git/orca/checkpoints/`（不提交）；有 `node_modules` 软链时明确暂存文件。配对 E2E 在本仓的 `git clone --local` 副本检出 pin，用 Node 22 构建，`ORCA_CCLOOP_BIN` 指向 `dist/cli.js` 的真实路径。Orca 从 `ccloop/test-outcomes` 读失败身份。旧轮看提交历史。
+> **Orca 滚动说明（就地替换，不累加；最近一次：2026-12-24 会话 `3cfef477`）：** 本仓代码已全部进 Orca 的 pin（以 Orca `package-lock.json` 为准）。新增两笔：实时上限停止时，记录写当时据以停止的上限；提示词不再向 agent 要 `undo`。按人的水位写 `.git/orca/checkpoints/`（不提交）；有 `node_modules` 软链时明确暂存文件。配对 E2E 在本仓的 `git clone --local` 副本检出 pin，用 Node 22 构建，`ORCA_CCLOOP_BIN` 指向 `dist/cli.js` 的真实路径。Orca 从 `ccloop/test-outcomes` 读失败身份。旧轮看提交历史。
 
 ### 最新（2026-12-11，Orca 会话 `cf39e14b`）—— #644：handoff 后继续观察源目录；单次调用与 loop 共用失权和封存规则
 
@@ -266,7 +266,7 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 
 # 📌 Orca 那条线（单节滚动 —— 每轮就地更新、不新增 Orca 章节）
 
-- **Orca（2026-12-24，会话 `0bf4bcd6`）**：本仓零改动、未 repin。**下次 repin 时一起做两件，不值得单独 repin**：①停止记录在决定中止的那一刻就取上限：现在 `runPhaseWithTimeout` 中止后要等 agent 退出，`liveCeilingStopOf`（`src/controller/runLoop.ts`）才读 `current()`，其间 Orca 抬过上限，记录写的就是抬高后的那个（真 fan-out 里实见：停在 227,225，记的上限是 265,933）；若迟到那次修订的原因是 `task-cap`，本可续跑的 run 会按用尽结束（从代码推出，未复现）。②删 `decisions` 提示词与 schema 里的 `undo` 要求：撤销命令已由 Orca 写。
+- **Orca（2026-12-24，会话 `3cfef477`）**：本仓零改动，pin 不变，没有攒着等下次 repin 的改动。上一轮那两件（停止记录写当时据以停止的上限、提示词不再要 `undo`）已做完并进了 pin。repin 后付费真跑过一次成功路径（Orca 组 `one-reader-20261224`，单任务，claude sonnet，共 194,145 token）；上限停止那笔没在真跑里走到。Orca 已删掉判官组，测试改动由一次单次调用的评审读，本仓的协议和单次调用形状没动。
 - **仍属本仓而未做**：普通 required check 的取消（Orca #764）；旧实测只证 saved-result 中止后样例 PID 无活进程。#777 的评审拆半依赖本仓把输出截断报成 `codex-exit-error`＋固定 detail；omp 没有原因，故不拆。
 - **Orca #644（2026-12-08 第二至四轮，会话 `fe168f21`、`35a11b41`、`de02cde1`）**：本仓**产品零改动、未 repin**（pin 仍 `81ab130`）。第三轮同样未动本仓：D（减 `writeRunState` 整份重写次数）按下述数字排在 Orca 读路径与 SyncSkill 之后，未开工。**#654/#655 的 writer 切换已被实测裁定为「不切」**，取代上一轮「排在 Orca 之后、要人裁」的排序结论——理由不是排期，是**数字**：Orca `docs/research/2026-12-08-ccloop-write-cost-at-equal-durability.mjs`（Node v24.22.3）在**同等耐久**下量到本仓今天的两条写路径 `writeFile+rename`（`writeRunState`，无 fsync）p50 0.20–0.27 ms、`appendEvent` 0.04–0.05 ms；SQLite 单事件事务 DELETE+NORMAL 0.37–0.39 ms、WAL+FULL 0.09–0.10 ms。原先引用的「SQLite 0.14 ms vs 文件 22–27 ms」是**含 fsync 的提交对从不 fsync 的写**（`src/persistence/fileStore.ts` 自己注明零 fsync），所以它不是提速证据。若要做，顺序是先减 `writeRunState` 的整份重写次数（**6 个调用点，全部经 `controller/ownedRunStateWriter.ts`**），再谈耐久契约（那是另一个决定、另一套测量与判据）。`storageFormat` 读取器（`src/control/store.ts`）保留为将来那道缝，**不启用**。Orca 侧本轮其余：membership 索引已**默认开**（Orca `f9aa8361`，以已部署发行 944fc9a9 为回退目标的 macOS＋Linux 演练为据）、第四轮 open 增量＋Web 切换与 A0' 一起发版、真面板已换新版（本仓不受影响），S5 旧 round 已退役（净 −3,618 行），详见 Orca handoff §3.最新。
 
