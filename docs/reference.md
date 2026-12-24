@@ -130,6 +130,18 @@ A check that passes this way passes in the same attempt; a rejection keeps its c
 and drops one from an agent verifier's answer. Not judged: extra repositories' checks, setup commands, and saved-result
 recovery, whose checks still run once each.
 
+Every required check and setup command runs as `sh -c` with the PATH ccloop was started with; no login profile is read,
+because one may reorder that PATH (macOS's `/etc/profile` puts `/usr/bin` first).
+
+### Setup commands
+
+`context.setupCommands` run in the attempt worktree before the first phase. They only prepare: every command runs, and one
+that fails is told to the planner and the executor while the attempt goes on. The required checks decide; when one is red
+after a failed setup command, its evidence also names that command (`setup command failed: ...`). Setup may write only what
+Git ignores. Whatever else it changes is put back before the agent starts, also when setup is cut short; when that is not
+possible (setup committed, say) the run ends `setup-failed`. The recorder behind this is a library entry,
+`ccloop/setup-tree` (`recordSetupTree`, `restoreSetupTree`).
+
 The same reader and rule are a library entry, `ccloop/test-outcomes` (`parseTestOutcomes`, `judgeObservations`,
 `isTestPath`, `isTestSupportPath`, `testIdKey`); `package.json`'s `exports` also keeps `ccloop/package.json` resolvable.
 

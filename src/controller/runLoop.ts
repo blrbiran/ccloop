@@ -62,7 +62,7 @@ import type {
   UsageEvidence,
   VerificationResult,
 } from "../runtime/types.js";
-import { isPartialExecutionResult, observedTokensOf } from "../runtime/types.js";
+import { isPartialExecutionResult, observedTokensOf, type SetupReport } from "../runtime/types.js";
 import { operatorNoteGate } from "../runtime/operatorNote.js";
 import { IDLE_CHARGE_LIMIT_MS, IdleLedger } from "../runtime/idleWatch.js";
 import { buildProcessInstanceId } from "../runtime/processIdentity.js";
@@ -237,7 +237,7 @@ async function runRequiredChecks(
   const checkOutcomes: CheckOutcomeV1[] = [];
   const runOnce = async (rawCommand: string) => {
     try {
-      const { stdout, stderr } = await execFileAsync("sh", ["-lc", rawCommand], { cwd: worktreePath, signal: abortSignal, maxBuffer: 10 * 1024 * 1024 });
+      const { stdout, stderr } = await execFileAsync("sh", ["-c", rawCommand], { cwd: worktreePath, signal: abortSignal, maxBuffer: 10 * 1024 * 1024 });
       return { exit: "0", stdout, stderr };
     } catch (error) {
       if (isAbortError(error)) throw error;
@@ -249,7 +249,7 @@ async function runRequiredChecks(
   for (const [checkIndex,rawCommand] of requiredChecks.entries()) {
     const command = `${label}${rawCommand}`;
     try {
-      const { stdout, stderr } = checkRunner ? await checkRunner(rawCommand,checkIndex) : await execFileAsync("sh", ["-lc", rawCommand], {
+      const { stdout, stderr } = checkRunner ? await checkRunner(rawCommand,checkIndex) : await execFileAsync("sh", ["-c", rawCommand], {
         cwd: worktreePath,
         signal: abortSignal,
         maxBuffer: 10 * 1024 * 1024,
@@ -1578,6 +1578,16 @@ function timedOutCallCause(abortedError: unknown): RunFailureCauseV1 | undefined
 }
 
 /** Spec §5 row 1: a verifier rejection's category. */
+/**
+ * Orca spec 2026-12-24-checks-decide §3 S4: a required check that is red after a failed setup command names that command, one
+ * evidence entry each. Orca's ladder reads the prefix (ladderSkip.ts): another run would meet the same setup.
+ */
+export const SETUP_EVIDENCE_PREFIX = "setup command failed: ";
+function withFailedSetup(verification: VerificationResult, setup: SetupReport | undefined): VerificationResult {
+  if (setup === undefined || setup.failed.length === 0 || verification.approved || verification.rejectCategory !== "required-check-failed") return verification;
+  return { ...verification, evidence: [...verification.evidence, ...setup.failed.map(({ command, how }) => `${SETUP_EVIDENCE_PREFIX}${causeDetail(command)} ${causeDetail(how)}`)] };
+}
+
 function rejectionCause(rejectCategory: string): RunFailureCauseV1 {
   return { cause: rejectCategory === "required-check-failed" ? "required-check-failed" : "verifier-rejected", phase: "verify", retries: 0, detail: null };
 }
@@ -2153,8 +2163,10 @@ export async function runLoopFromState(
         execution = continuation.execution ?? null;
       }
       // Task setup commands (spec 2026-11-04 §4.4): after the worktree exists (and a continuation's tree is restored into
-      // it), before whichever agent phase comes first. A failure ends the run: the attempt stays counted, no agent phase
-      // of it runs, and the worktree comes off as for any other failed attempt.
+      // it), before whichever agent phase comes first. Orca spec 2026-12-24-checks-decide §3: setup only prepares, so an
+      // attempt goes on after a command that failed; the agent is told, and a red required check names it.
+      let setupReport: SetupReport | undefined;
+      const setupFor = (): { setup?: SetupReport } => setupReport === undefined || (setupReport.failed.length === 0 && setupReport.putBack.length === 0) ? {} : { setup: setupReport };
       if (contract.context.setupCommands !== undefined) {
         // §8.1: setup writes into the attempt worktree, a side effect.
         await heartbeat.assertHeld();
@@ -2191,10 +2203,10 @@ export async function runLoopFromState(
           throw error;
         }
         const setupElapsedMs = chargeSetup();
-        await options?.onSetupEnded?.({ attempt, elapsedMs: setupElapsedMs, outcome: setup.ok ? "ok" : "failed" });
+        await options?.onSetupEnded?.({ attempt, elapsedMs: setupElapsedMs, outcome: setup.ok && setup.failed.length === 0 ? "ok" : "failed" });
         if (!setup.ok) {
           // Final-review M2 ruling: a setup stopped by the attempt's remaining time ends out of time, like a phase that
-          // ran out of it; only its own cap, an exit or a changed tree is setup-failed.
+          // ran out of it. Otherwise the worktree could not be put back to what it was: its base cannot be trusted.
           state = setup.outOfTime === true
             ? await persistTerminalState(runDir, writeOwnedRunState, state, "exhausted", BUDGET_EXHAUSTED_REASON)
             : await persistTerminalState(runDir, writeOwnedRunState, state, "failed", "setup failed",
@@ -2203,6 +2215,7 @@ export async function runLoopFromState(
           await cleanupAttemptWorkspaceBestEffort(contract.context.repoPath, worktreePath, runDir, `cleanup after terminal decision ${state.status}`);
           return state;
         }
+        setupReport = { failed: setup.failed, putBack: setup.putBack };
         await writeOwnedRunState(runDir, state);
         // Final-review M1: a handoff requested while setup ran is honoured at this boundary, before any agent phase.
         if (handoffRequested()) {
@@ -2217,7 +2230,7 @@ export async function runLoopFromState(
         activePhase = "plan";
         const planNotes = await notesAt("plan", attempt);
         const planOutcome = await runPhaseWithTimeout(planTimeoutMs, (abortSignal, onObservedUsage, idleLedger) =>
-          attemptAdapter.plan({ ...buildAttemptContext(contract, state, runDir, attempt, worktreePath, abortSignal, undefined, undefined, options), ...lastFailureContext(), ...noteFor(attempt), ...memoryFor(), ...handoffFor(), ...planNotes, onObservedUsage, idleLedger }),
+          attemptAdapter.plan({ ...buildAttemptContext(contract, state, runDir, attempt, worktreePath, abortSignal, undefined, undefined, options), ...lastFailureContext(), ...noteFor(attempt), ...memoryFor(), ...handoffFor(), ...planNotes, ...setupFor(), onObservedUsage, idleLedger }),
           { awaitAbortedResult: attemptAdapter.awaitAbortedPhaseCleanup === true, liveTokenThreshold: phaseTokenThreshold(), liveCeiling: phaseCeiling() },
         );
 
@@ -2295,7 +2308,7 @@ export async function runLoopFromState(
         ? { timedOut: false as const, elapsedMs: 0, result: continuation.execution! }
         : await runPhaseWithTimeout(
         executeTimeoutMs,
-        (abortSignal, onObservedUsage, idleLedger) => attemptAdapter.execute({ ...buildAttemptContext(contract, state, runDir, attempt, worktreePath, abortSignal, plan, undefined, options), ...lastFailureContext(), ...noteFor(attempt), ...memoryFor(), ...handoffFor(), ...executeNotes, onObservedUsage, idleLedger }),
+        (abortSignal, onObservedUsage, idleLedger) => attemptAdapter.execute({ ...buildAttemptContext(contract, state, runDir, attempt, worktreePath, abortSignal, plan, undefined, options), ...lastFailureContext(), ...noteFor(attempt), ...memoryFor(), ...handoffFor(), ...executeNotes, ...setupFor(), onObservedUsage, idleLedger }),
         { awaitAbortedResult: true, liveTokenThreshold: phaseTokenThreshold(), liveCeiling: phaseCeiling() },
       );
       const executeStopTokens = budgetStopTokens(executeOutcome);
@@ -2603,7 +2616,7 @@ export async function runLoopFromState(
       }
 
       if(recovery)await testCrashPoint("saved-result-verifier-returned");
-      verification = verifyOutcome.result;
+      verification = withFailedSetup(verifyOutcome.result, setupReport);
       await settlePhase("verify", attempt, verifyOutcome.elapsedMs, verification);
       if(recovery)await testCrashPoint("saved-result-usage-settled");
       await flushStartedCapture();

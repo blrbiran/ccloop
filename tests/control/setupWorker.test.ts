@@ -50,14 +50,14 @@ async function workAndCollect(runtime: Runtime, config: Runtime["config"], while
   return { collected, work, evidence };
 }
 
-it("collect of a run whose setup fails has the setup-failed cause and a measured-zero usage observation", { timeout: 60_000 }, async () => {
+it("collect of a run whose setup cannot be put back has the setup-failed cause and a measured-zero usage observation", { timeout: 60_000 }, async () => {
   const runtime = await codexFixture("high-usage");
   dirs.push(runtime.dir);
-  runtime.contract.context.setupCommands = ["sleep 0.3; exit 2"];
+  runtime.contract.context.setupCommands = ["sleep 0.3; git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m s"];
   const { collected, work, evidence } = await workAndCollect(runtime, runtime.config);
   expect(existsSync(`${runtime.marker}.calls`)).toBe(false);
   expect(collected.terminal.status).toBe("failed");
-  expect(collected.failureCause).toEqual({ cause: "setup-failed", phase: "setup", retries: 0, detail: "sleep 0.3; exit 2 exit=2" });
+  expect(collected.failureCause).toEqual({ cause: "setup-failed", phase: "setup", retries: 0, detail: "setup-restore-failed: HEAD moved" });
   expect(work).toHaveLength(1);
   // Fix round 1 ruling: zero tokens, but the setup's measured time.
   expect(work[0].cumulative).toMatchObject({ tokens: 0, attempts: 1, sessions: 1 });
@@ -67,7 +67,7 @@ it("collect of a run whose setup fails has the setup-failed cause and a measured
 
 // Fix round 1: a setup failure after an attempt that spent tokens keeps the running total -- a literal 0 would reset the
 // ledger's cumulative tokens and under-report what the run spent.
-it("a setup failure in attempt 2 keeps attempt 1's tokens in the thread total", { timeout: 60_000 }, async () => {
+it("a setup that cannot be put back in attempt 2 keeps attempt 1's tokens in the thread total", { timeout: 60_000 }, async () => {
   const runtime = await codexFixture("frames");
   dirs.push(runtime.dir);
   const frames = join(runtime.dir, "frames.json");
@@ -79,10 +79,10 @@ it("a setup failure in attempt 2 keeps attempt 1's tokens in the thread total", 
   runtime.contract.verification.requiredChecks = ["true"];
   // Passes the first time, fails the second: the count lives outside the worktree.
   const count = join(runtime.dir, "setup-count");
-  runtime.contract.context.setupCommands = [`if [ -f '${count}' ]; then exit 4; fi; touch '${count}'`];
+  runtime.contract.context.setupCommands = [`if [ -f '${count}' ]; then git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m s; fi; touch '${count}'`];
   const { collected, work, evidence } = await workAndCollect(runtime, config);
   expect((await readFile(`${runtime.marker}.calls`, "utf8")).trim().split("\n")).toEqual(["plan", "execute", "verify"]);
-  expect(collected.failureCause).toMatchObject({ cause: "setup-failed", phase: "setup", detail: expect.stringMatching(/ exit=4$/) });
+  expect(collected.failureCause).toMatchObject({ cause: "setup-failed", phase: "setup", detail: "setup-restore-failed: HEAD moved" });
   const setup = work.at(-1);
   expect(await evidence(setup)).toEqual({ kind: "setup-ended-attempt-v1", runId: "r", generation: 1, attempt: 2, outcome: "failed" });
   const before = work.at(-2).cumulative.tokens;

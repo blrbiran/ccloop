@@ -185,7 +185,7 @@ import {readProcessStart} from "../ownership/ownerLiveness.js";
 /** The shell receives no command until its isolated group identity has been durably registered. */
 export async function runSavedResultCheck(runDir:string,tree:string,command:string,index:number,signal:AbortSignal|undefined,onRegistered?: (p:{pid:number;pgid:number;startedAt:string;phase:string})=>Promise<void>):Promise<{stdout:string;stderr:string}>{
  const dir=join(runDir,"saved-result-checks",String(index));await mkdir(dir,{recursive:true,mode:0o700});
- const wrapper="let s='';process.stdin.on('data',b=>s+=b);process.stdin.on('end',()=>{if(s.length===0)process.exit(1);const c=require('node:child_process').spawn('/bin/sh',['-lc',s],{stdio:'inherit'});c.on('error',()=>process.exit(127));c.on('exit',(code,signal)=>process.exit(code??1));});";
+ const wrapper="let s='';process.stdin.on('data',b=>s+=b);process.stdin.on('end',()=>{if(s.length===0)process.exit(1);const c=require('node:child_process').spawn('/bin/sh',['-c',s],{stdio:'inherit'});c.on('error',()=>process.exit(127));c.on('exit',(code,signal)=>process.exit(code??1));});";
  const child=spawn(process.execPath,["-e",wrapper],{cwd:tree,detached:true,stdio:["pipe","pipe","pipe"]});
  let stdout="",stderr="",exceeded=false,aborted=false;let timer:NodeJS.Timeout|undefined;
  // ESRCH: the group is gone. EPERM: on macOS kill() answers EPERM for a group whose members have all exited but are not

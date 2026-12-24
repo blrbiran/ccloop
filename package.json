@@ -16,6 +16,10 @@
     "./test-outcomes": {
       "types": "./dist/src/testOutcomes/testOutcomes.d.ts",
       "default": "./dist/src/testOutcomes/testOutcomes.js"
+    },
+    "./setup-tree": {
+      "types": "./dist/src/controller/setupTree.d.ts",
+      "default": "./dist/src/controller/setupTree.js"
     }
   },
   "files": [

@@ -188,7 +188,7 @@ it.each(['before-entry','entry-fsynced'])('missing lifecycle markers after %s ca
  }finally{if(pid)try{process.kill(pid,'SIGKILL');}catch{}await rm(f.root,{recursive:true,force:true});await rm(root,{recursive:true,force:true});}
 },30000);
 
-it('owner death before validation command release cannot run an empty login shell',async()=>{
+it('owner death before validation command release cannot run an empty shell, and a released one reads no profile',async()=>{
  const root=await mkdtemp('/private/tmp/t6-eof-'),home=join(root,'home'),runDir=join(root,'run'),ready=join(root,'registered'),profileMarker=join(root,'profile-ran'),commandMarker=join(root,'command-ran'),script=join(root,'controller.mjs');
  const {mkdir}=await import('node:fs/promises');await mkdir(home,{mode:0o700});await mkdir(runDir,{mode:0o700});
  const quote=(s:string)=>"'"+s.replaceAll("'","'\\''")+"'";
@@ -201,9 +201,11 @@ it('owner death before validation command release cannot run an empty login shel
   await waitFile(ready);pgid=JSON.parse(await readFile(join(runDir,'saved-result-checks/0/process.json'),'utf8')).pgid;owner.kill('SIGKILL');await closed;
   let gone=false;for(let i=0;i<300;i++){try{process.kill(-pgid!,0);}catch{gone=true;break;}await new Promise(r=>setTimeout(r,10));}expect(gone).toBe(true);
   await expect(readFile(profileMarker)).rejects.toMatchObject({code:'ENOENT'});await expect(readFile(commandMarker)).rejects.toMatchObject({code:'ENOENT'});
-  // Authored whitespace is still an explicitly released shell command; no trim-based reinterpretation.
-  await writeFile(script,`import {runSavedResultCheck} from ${JSON.stringify('file://'+resolve('dist/src/controller/verifySavedResult.js'))};await runSavedResultCheck(${JSON.stringify(join(root,'released-run'))},${JSON.stringify(root)}," \n ",0,undefined);`.replace('" \n "',JSON.stringify(' \n ')));
-  await exec(process.execPath,[script],{env:{...process.env,HOME:home}});expect(await readFile(profileMarker,'utf8')).toBe('profile');
+  // Authored whitespace is still an explicitly released shell command; no trim-based reinterpretation. No login profile
+  // runs (Orca spec 2026-12-24-checks-decide §2 P4): it would reorder the PATH the check is meant to see.
+  await writeFile(script,`import {runSavedResultCheck} from ${JSON.stringify('file://'+resolve('dist/src/controller/verifySavedResult.js'))};await runSavedResultCheck(${JSON.stringify(join(root,'released-run'))},${JSON.stringify(root)},${JSON.stringify(' \n '+command)},0,undefined);`);
+  await exec(process.execPath,[script],{env:{...process.env,HOME:home}});expect(await readFile(commandMarker,'utf8')).toBe('ran');
+  await expect(readFile(profileMarker)).rejects.toMatchObject({code:'ENOENT'});
  }finally{owner.kill('SIGKILL');if(pgid)try{process.kill(-pgid,'SIGKILL');}catch{}await closed;await rm(root,{recursive:true,force:true});}
 },15000);
 

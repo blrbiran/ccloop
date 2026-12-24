@@ -28,7 +28,13 @@ export const CODEX_SINGLE_CALL_CONFIG: readonly string[] = [
  */
 export const CODEX_PHASE_CONFIG: readonly string[] = [
   "notify=[]", "features.plugins=false", "include_apps_instructions=false", "include_collaboration_mode_instructions=false", "features.hooks=false",
+  // Orca spec 2026-12-24-checks-decide §2 P5: codex runs its commands in a login shell otherwise, and macOS's /etc/profile then
+  // puts /usr/bin first. Measured on codex-cli 0.176.1 with a marker python3 first on PATH: /usr/bin/python3 without this,
+  // the marker with it. A required check runs `sh -c`, so the agent must see the same programs.
+  "allow_login_shell=false",
 ];
+/** What the phases sent before `allow_login_shell` (2026-12-24): a result saved by one stays recoverable. */
+export const CODEX_PHASE_CONFIG_BEFORE_LOGIN_SHELL: readonly string[] = CODEX_PHASE_CONFIG.filter((value) => value !== "allow_login_shell=false");
 // *** ERRATUM (2026-11-26, Orca tester ledger batch 70, tester #493): `features.hooks=false` is kept for older codex versions
 // but is NOT the boundary that holds on codex-cli 0.172.0. The tester measured `codex exec` still running the hooks with the
 // flag while our own `features list -c features.hooks=false` reports false -- list output and runtime behaviour disagree.

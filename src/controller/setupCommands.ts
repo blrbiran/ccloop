@@ -1,20 +1,19 @@
 /**
- * Task setup commands (Orca spec docs/superpowers/specs/2026-11-04-task-setup-and-check-retry-design.md §4.4): a
- * contract's `context.setupCommands` run in the attempt worktree, in order, before the agent's first phase. Each runs like
- * a required check (`sh -lc`, cwd the worktree, the inherited environment, the phase abort signal) but its output is
- * streamed to a capped file rather than buffered -- an install can print far more than a check's buffer -- and stdin is
- * closed so a command that waits for input ends instead of hanging the attempt.
+ * Task setup commands (Orca specs 2026-11-04-task-setup-and-check-retry §4.4 and 2026-12-24-checks-decide §3): a contract's
+ * `context.setupCommands` run in the attempt worktree, in order, before the agent's first phase. Each runs like a required
+ * check (`sh -c`, cwd the worktree, the inherited environment, the phase abort signal) but its output is streamed to a
+ * capped file rather than buffered -- an install can print far more than a check's buffer -- and stdin is closed so a
+ * command that waits for input ends instead of hanging the attempt.
  *
- * Setup may write only ignored files: the worktree is fingerprinted before the first command and after the last, and any
- * difference fails the attempt naming the paths, because a change Git can see would become part of the agent's work.
+ * Setup only prepares; the checks decide. A command that fails is reported and the rest still run. Whatever Git can see of
+ * what setup wrote is put back however setup ends (setupTree.ts), because it would become part of the agent's work.
  */
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
-import { createReadStream, writeSync } from "node:fs";
-import { lstat, mkdir, open, readlink, rename, writeFile } from "node:fs/promises";
+import { writeSync } from "node:fs";
+import { mkdir, open, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { readProcessStart } from "../ownership/ownerLiveness.js";
-import { observedChangedPaths, worktreeSnapshot } from "../runtime/omp/worktreeSnapshot.js";
+import { recordSetupTree, restoreSetupTree } from "./setupTree.js";
 
 /** The controller's per-command limit (spec §4.4: at most 15 minutes), capped by the time left in the attempt. */
 export const SETUP_COMMAND_TIMEOUT_MS = 900_000;
@@ -29,11 +28,21 @@ export const SETUP_DRAIN_CUT_MARKER = `[ccloop: setup output cut ${SETUP_DRAIN_M
 
 /** The gate opens only on an explicit newline (fix round 2 ruling): if the controller dies between spawn and registration
  * the pipe closes without one, and the command exits 125 instead of running unregistered. */
-export const SETUP_GATE_SCRIPT = 'read -r _ <&3 || exit 125; exec 3<&-; exec sh -lc "$1"';
+export const SETUP_GATE_SCRIPT = 'read -r _ <&3 || exit 125; exec 3<&-; exec sh -c "$1"';
 
-/** `outOfTime`: the command ran out of the attempt's remaining time rather than its own 15-minute cap (final-review M2
- * ruling), so the loop ends the run out of time, as for a phase, instead of setup-failed. */
-export type SetupOutcome = { ok: true } | { ok: false; command: string; detail: string; outOfTime?: true };
+/** The end of a failed command's output, for the agent. */
+export const SETUP_TAIL_BYTES = 4096;
+
+/** `how`: `exit=<n>`, `signal=<s>`, `timeout` (the command's own cap) or `error=<message>`. */
+export interface SetupFailure { command: string; how: string; tail: string }
+
+/**
+ * `ok`: every command ran; `failed` names the ones that did not pass and `putBack` the paths Git could see. Not ok: the
+ * attempt cannot go on -- `outOfTime`, a command ran out of the attempt's remaining time rather than its own 15-minute cap
+ * (final-review M2 ruling), so the loop ends the run out of time, as for a phase; otherwise the worktree could not be
+ * recorded or put back, and its base cannot be trusted.
+ */
+export type SetupOutcome = { ok: true; failed: SetupFailure[]; putBack: string[] } | { ok: false; detail: string; outOfTime?: true };
 
 export type SetupProcessRegistration = { pid: number; pgid: number; startedAt: string; phase: string };
 export interface SetupHooks {
@@ -48,6 +57,7 @@ type CommandEnd = { kind: "exit"; code: number | null; signal: NodeJS.Signals | 
 
 /** Errors that are the controller's to handle (a refused registration), never a setup failure. */
 const passThrough = new WeakSet<object>();
+const messageOf = (error: unknown): string => error instanceof Error ? error.message : String(error);
 
 export async function runSetupCommands(
   commands: readonly string[],
@@ -57,39 +67,60 @@ export async function runSetupCommands(
   timeLeftMs: number,
   hooks: SetupHooks = {},
 ): Promise<SetupOutcome> {
-  let current: string | null = null;
+  const deadline = Date.now() + timeLeftMs;
+  let before: Awaited<ReturnType<typeof recordSetupTree>>;
   try {
-    const deadline = Date.now() + timeLeftMs;
     await mkdir(logDir, { recursive: true, mode: 0o700 });
-    const beforeSnapshot = await worktreeSnapshot(worktreePath);
-    const before = await pathStates(worktreePath);
-
-    const capMs = hooks.commandTimeoutMs ?? SETUP_COMMAND_TIMEOUT_MS;
-    for (const [index, command] of commands.entries()) {
-      current = command;
-      const leftMs = Math.max(0, deadline - Date.now());
-      const limitMs = Math.min(capMs, leftMs);
-      const end = await runOne(command, worktreePath, logDir, index + 1, signal, limitMs, hooks);
-      if (end.kind === "timeout") {
-        return leftMs < capMs ? { ok: false, command, detail: `${command} timeout`, outOfTime: true } : { ok: false, command, detail: `${command} timeout` };
-      }
-      if (end.code === null && end.signal !== null) return { ok: false, command, detail: `${command} signal=${end.signal}` };
-      if (end.code !== 0) return { ok: false, command, detail: `${command} exit=${end.code}` };
-    }
-    current = null;
-
-    if (await worktreeSnapshot(worktreePath) === beforeSnapshot) return { ok: true };
-    const after = await pathStates(worktreePath);
-    const changed = [...new Set([...before.keys(), ...after.keys()])].filter((path) => before.get(path) !== after.get(path)).sort();
-    // A changed HEAD with an identical tree (setup committed) still changed the attempt's base.
-    const command = commands.at(-1)!;
-    return { ok: false, command, detail: `${command} changed: ${changed.length === 0 ? "HEAD" : changed.join(", ")}` };
+    before = await recordSetupTree(worktreePath);
   } catch (error) {
-    if (isAbortError(error) || (typeof error === "object" && error !== null && passThrough.has(error))) throw error;
-    // Fix round 1 ruling: any other setup error (spawn, log, snapshot) is still the setup's failure, by name.
-    const message = error instanceof Error ? error.message : String(error);
-    return { ok: false, command: current ?? "setup", detail: `${current ?? "setup"} error=${message}` };
+    return { ok: false, detail: `setup error=${messageOf(error)}` };
   }
+
+  const failed: SetupFailure[] = [];
+  let outOfTime: string | null = null;
+  let thrown: { error: unknown } | null = null;
+  const capMs = hooks.commandTimeoutMs ?? SETUP_COMMAND_TIMEOUT_MS;
+  for (const [index, command] of commands.entries()) {
+    const leftMs = Math.max(0, deadline - Date.now());
+    let how: string | null;
+    try {
+      const end = await runOne(command, worktreePath, logDir, index + 1, signal, Math.min(capMs, leftMs), hooks);
+      if (end.kind === "timeout" && leftMs < capMs) { outOfTime = `${command} timeout`; break; }
+      how = end.kind === "timeout" ? "timeout" : end.code === 0 ? null : end.code === null ? `signal=${end.signal}` : `exit=${end.code}`;
+    } catch (error) {
+      if (isAbortError(error) || (typeof error === "object" && error !== null && passThrough.has(error))) { thrown = { error }; break; }
+      // A command killed at the deadline before it could be registered is out of time too.
+      if (Date.now() >= deadline) { outOfTime = `${command} timeout`; break; }
+      // Fix round 1 ruling: any other error running a command (spawn, log) is still that command's failure, by name.
+      how = `error=${messageOf(error)}`;
+    }
+    if (how !== null) failed.push({ command, how, tail: await logTail(join(logDir, `setup-${index + 1}.log`)) });
+  }
+
+  // However setup ended: a handoff delivers this tree, and the next attempt or a continuation starts from it.
+  let putBack: string[];
+  try {
+    putBack = await restoreSetupTree(worktreePath, before);
+  } catch (error) {
+    return { ok: false, detail: messageOf(error) };
+  }
+  if (thrown !== null) throw thrown.error;
+  return outOfTime === null ? { ok: true, failed, putBack } : { ok: false, detail: outOfTime, outOfTime: true };
+}
+
+/** The last SETUP_TAIL_BYTES of a command's log, trimmed and cut on a code point; empty when there is none. */
+async function logTail(path: string): Promise<string> {
+  try {
+    const log = await open(path, "r");
+    try {
+      const { size } = await log.stat();
+      const bytes = Buffer.alloc(Math.min(size, SETUP_TAIL_BYTES));
+      await log.read(bytes, 0, bytes.length, size - bytes.length);
+      let start = 0;
+      if (size > bytes.length) while (start < bytes.length && (bytes[start]! & 0xc0) === 0x80) start += 1;
+      return bytes.subarray(start).toString("utf8").trim();
+    } finally { await log.close(); }
+  } catch { return ""; }
 }
 
 async function runOne(command: string, cwd: string, logDir: string, index: number, signal: AbortSignal | undefined, limitMs: number, hooks: SetupHooks): Promise<CommandEnd> {
@@ -202,25 +233,4 @@ function abortError(reason: unknown): Error {
   const error = new Error("The operation was aborted", { cause: reason });
   error.name = "AbortError";
   return error;
-}
-
-/** Per path Git reports as changed or untracked: its mode and bytes (or link target), so a path already dirty before
- * setup is named only when setup changed it again. */
-async function pathStates(root: string): Promise<Map<string, string>> {
-  const states = new Map<string, string>();
-  for (const path of await observedChangedPaths(root)) {
-    const hash = createHash("sha256");
-    try {
-      const metadata = await lstat(join(root, path));
-      hash.update(`${metadata.mode}\0`);
-      if (metadata.isSymbolicLink()) hash.update(await readlink(join(root, path)));
-      else if (metadata.isFile()) for await (const chunk of createReadStream(join(root, path))) hash.update(chunk);
-      else hash.update("special");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      hash.update("absent");
-    }
-    states.set(path, hash.digest("hex"));
-  }
-  return states;
 }

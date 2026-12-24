@@ -48,7 +48,7 @@ import {loopContractSchema,type LoopContract} from "../contract/schema.js";
 import {parseMaterializedAgentConfig,agentConfigHash} from "../agents/materialize.js";
 import {normalizeCodexExecutionFinal,normalizeExecutionFinal} from "../runtime/executionNormalizer.js";
 import {decodeCodexResult,decodeCodexUsage,executeWireJsonSchema,phaseJsonSchema} from "../runtime/codex/protocol.js";
-import {CODEX_PHASE_CONFIG} from "../agents/codexIsolation.js";
+import {CODEX_PHASE_CONFIG,CODEX_PHASE_CONFIG_BEFORE_LOGIN_SHELL} from "../agents/codexIsolation.js";
 import {codexPhaseConfigArgs} from "../runtime/codex/codexPhaseIsolation.js";
 import {addressableMcpServer} from "../runtime/codex/codexSingleCall.js";
 import {codexHandoffArgs} from "../runtime/codex/runCodexPhase.js";
@@ -75,10 +75,11 @@ function savedPhaseArgsMatch(outcome:{args?:unknown;isolation?:unknown},legacyAr
  const extra=args.slice(prefix.length,-1);
  if(extra.length%2!==0||extra.some((value,index)=>index%2===0&&value!=="-c"))return false;
  const values=extra.filter((_,index)=>index%2===1);
- if(values.length<CODEX_PHASE_CONFIG.length+1||!same(values.slice(0,CODEX_PHASE_CONFIG.length),CODEX_PHASE_CONFIG))return false;
- const homeIndex=values.findIndex((value,index)=>index>=CODEX_PHASE_CONFIG.length&&value.startsWith("shell_environment_policy.set.HOME="));
- if(homeIndex<CODEX_PHASE_CONFIG.length)return false;
- const names=values.slice(CODEX_PHASE_CONFIG.length,homeIndex).map(value=>/^mcp_servers\.([A-Za-z0-9_-]+)\.enabled=false$/.exec(value)?.[1]??null);
+ const config=[CODEX_PHASE_CONFIG,CODEX_PHASE_CONFIG_BEFORE_LOGIN_SHELL].find(known=>same(values.slice(0,known.length),known));
+ if(config===undefined||values.length<config.length+1)return false;
+ const homeIndex=values.findIndex((value,index)=>index>=config.length&&value.startsWith("shell_environment_policy.set.HOME="));
+ if(homeIndex<config.length)return false;
+ const names=values.slice(config.length,homeIndex).map(value=>/^mcp_servers\.([A-Za-z0-9_-]+)\.enabled=false$/.exec(value)?.[1]??null);
  if(names.some(name=>name===null||!addressableMcpServer(name))||new Set(names).size!==names.length)return false;
  let home:unknown;
  try{home=JSON.parse(values[homeIndex]!.slice("shell_environment_policy.set.HOME=".length));}catch{return false;}
@@ -88,7 +89,7 @@ function savedPhaseArgsMatch(outcome:{args?:unknown;isolation?:unknown},legacyAr
  if(catalog!==null){try{const path=JSON.parse(catalog.slice("model_catalog_json=".length));if(typeof path!=="string"||!isAbsolute(path))return false;}catch{return false;}}
  const isolation=outcome.isolation as {home?:unknown;codexHome?:unknown}|null|undefined;
  if(!isolation||typeof isolation.home!=="string"||typeof isolation.codexHome!=="string"||!isAbsolute(isolation.home)||!isAbsolute(isolation.codexHome))return false;
- return toolArgsVariants.some(toolArgs=>same(args,[...prefix,...codexPhaseConfigArgs(names as string[],home),...(catalog===null?[]:["-c",catalog]),...toolArgs,"-"]));
+ return toolArgsVariants.some(toolArgs=>same(args,[...prefix,...codexPhaseConfigArgs(names as string[],home,config),...(catalog===null?[]:["-c",catalog]),...toolArgs,"-"]));
 }
 
 /** The final answer and process proof can be intact while Codex omits usage; accounting still needs a later receipt. */

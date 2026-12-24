@@ -27,9 +27,9 @@ export class CodexPhaseIsolationRefused extends Error {
  * a path). Measured on codex-cli 0.163.0 (Orca session 3d229487, Task 1): accepted by `debug prompt-input` (rc 0) and
  * `codex sandbox` then prints the real HOME, without bringing personal skills back.
  */
-export function codexPhaseConfigArgs(mcpServers: readonly string[], realHome: string): string[] {
+export function codexPhaseConfigArgs(mcpServers: readonly string[], realHome: string, config: readonly string[] = CODEX_PHASE_CONFIG): string[] {
   return [
-    ...CODEX_PHASE_CONFIG.flatMap((value) => ["-c", value]),
+    ...config.flatMap((value) => ["-c", value]),
     ...mcpServers.flatMap((name) => ["-c", `mcp_servers.${name}.enabled=false`]),
     "-c", `shell_environment_policy.set.HOME=${JSON.stringify(realHome)}`,
   ];

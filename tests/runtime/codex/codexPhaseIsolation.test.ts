@@ -23,10 +23,11 @@ async function world(envOverrides: NodeJS.ProcessEnv = {}) {
 const failure = (promise: Promise<unknown>) => promise.then(() => { throw new Error("expected a rejection"); }, (error: unknown) => error);
 
 describe("codex phase isolation module (spec 2026-10-18 §3.3-§3.5)", () => {
-  it("phase -c list holds exactly the five phase values, the MCP offs and the real HOME for commands", () => {
+  it("phase -c list holds exactly the six phase values, the MCP offs and the real HOME for commands", () => {
     expect(codexPhaseConfigArgs(["figma", "ccmem_x"], "/h")).toEqual([
       "-c", "notify=[]", "-c", "features.plugins=false", "-c", "include_apps_instructions=false",
       "-c", "include_collaboration_mode_instructions=false", "-c", "features.hooks=false",
+      "-c", "allow_login_shell=false",
       "-c", "mcp_servers.figma.enabled=false", "-c", "mcp_servers.ccmem_x.enabled=false",
       "-c", "shell_environment_policy.set.HOME=\"/h\"",
     ]);

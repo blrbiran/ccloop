@@ -14,9 +14,9 @@ import { buildBundle } from "../control/optionalMaterializeFixture.js";
 import { createContract, createRepo } from "./optionalFixture.js";
 
 // Task setup commands (spec 2026-11-04 §4.4): setup runs in every attempt after the worktree exists (and after a
-// continuation's predecessor tree is restored into it) and before the agent's first phase. A setup that fails ends the
-// run `setup-failed` without any agent call -- the same command would fail again, and an agent working in a half-prepared
-// tree only spends money on errors the task did not ask it to fix.
+// continuation's predecessor tree is restored into it) and before the agent's first phase. Orca spec
+// 2026-12-24-checks-decide §3: it only prepares, so a command that fails is told to the agent and the checks decide; the
+// run ends `setup-failed` only when the worktree cannot be put back to what it was.
 const execFileAsync = promisify(execFile);
 const dirs: string[] = [];
 afterEach(async () => { for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true }); });
@@ -25,6 +25,7 @@ afterEach(async () => { for (const dir of dirs.splice(0)) await rm(dir, { recurs
 class Recording extends ScriptedAdapter {
   calls = 0;
   sawAtPlan: boolean | null = null;
+  setups: Array<AttemptContext["setup"]> = [];
   constructor(private readonly probe: string | null = null) {
     super([{
       plan: { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] },
@@ -34,10 +35,11 @@ class Recording extends ScriptedAdapter {
   }
   override async plan(context: AttemptContext): Promise<AttemptPlan> {
     this.calls += 1;
+    this.setups.push(context.setup);
     if (this.probe !== null) this.sawAtPlan = existsSync(join(context.worktreePath, this.probe));
     return super.plan(context);
   }
-  override async execute(context: AttemptContext): Promise<ExecutePhaseResult> { this.calls += 1; return super.execute(context); }
+  override async execute(context: AttemptContext): Promise<ExecutePhaseResult> { this.calls += 1; this.setups.push(context.setup); return super.execute(context); }
   override async verify(context: AttemptContext): Promise<VerificationResult> { this.calls += 1; return super.verify(context); }
 }
 
@@ -50,13 +52,15 @@ async function repoWithIgnores(): Promise<string> {
   return repo;
 }
 
-async function runWith(setupCommands: string[] | undefined, adapter: RuntimeAdapter, hooks?: RunControlHooks, perAttemptTimeoutMs?: number) {
+async function runWith(setupCommands: string[] | undefined, adapter: RuntimeAdapter, hooks?: RunControlHooks, perAttemptTimeoutMs?: number, checks = ["true"]) {
   const repo = await repoWithIgnores();
   const runDir = await mkdtemp(join(tmpdir(), "ccloop-setup-run-"));
   dirs.push(runDir);
-  const contract = createContract(repo, ["true"]);
+  const contract = createContract(repo, checks);
   if (setupCommands !== undefined) contract.context.setupCommands = setupCommands;
   if (perAttemptTimeoutMs !== undefined) contract.executionPolicy.perAttemptTimeoutMs = perAttemptTimeoutMs;
+  // The scripted adapter holds one attempt; a red check ends the run on it.
+  if (checks[0] !== "true") contract.executionPolicy.maxAttempts = 1;
   const state = await runLoop(contract, runDir, adapter, hooks);
   const persisted = JSON.parse(await readFile(join(runDir, "loop-state.json"), "utf8"));
   return { state, persisted, runDir };
@@ -76,27 +80,44 @@ describe("setup commands in runLoop", () => {
     expect(state.status).toBe("succeeded");
   });
 
-  it("a failing setup ends the run setup-failed with no agent call", async () => {
+  it("an attempt goes on after a failed setup, which plan and execute are told of, and green checks end it succeeded", async () => {
     const adapter = new Recording();
-    const { state, persisted, runDir } = await run(["exit 2"], adapter);
-    expect(state.status).toBe("failed");
+    const { state, runDir } = await run(["echo no network >&2; exit 2", "echo x > stray.txt"], adapter);
+    expect(state.status).toBe("succeeded");
+    expect(adapter.calls).toBeGreaterThanOrEqual(2);
+    const report = { failed: [{ command: "echo no network >&2; exit 2", how: "exit=2", tail: "no network" }], putBack: ["stray.txt"] };
+    expect(adapter.setups).toEqual([report, report]);
+    expect(existsSync(join(runDir, "attempts", "1", "setup-2.log"))).toBe(true);
+  });
+
+  it("a clean setup tells the agent nothing", async () => {
+    const adapter = new Recording();
+    await run(["true"], adapter);
+    expect(adapter.setups).toEqual([undefined, undefined]);
+  });
+
+  // Orca's ladder reads the entry: the person sees which command left the check without what it needs.
+  it("a check that is red after a failed setup keeps its cause and names the setup command in its evidence", async () => {
+    const { persisted, runDir } = await runWith(["exit 2", "true"], new Recording(), undefined, undefined, ["exit 7"]);
+    expect(persisted.status).not.toBe("succeeded");
+    expect(persisted.failureCause).toMatchObject({ cause: "required-check-failed", phase: "verify" });
+    const stored = JSON.parse(await readFile(join(runDir, "attempts", "1", "verify.json"), "utf8"));
+    expect(stored.evidence).toEqual(["command output | required check failed: exit 7 | exit=7", "setup command failed: exit 2 exit=2"]);
+  });
+
+  it("a red check after a setup that only had its changes put back names no setup", async () => {
+    const { runDir } = await runWith(["echo x > stray.txt"], new Recording(), undefined, undefined, ["exit 7"]);
+    const stored = JSON.parse(await readFile(join(runDir, "attempts", "1", "verify.json"), "utf8"));
+    expect(stored.evidence).toEqual(["command output | required check failed: exit 7 | exit=7"]);
+  });
+
+  it("a setup that moved HEAD ends the run setup-failed with no agent call, and the worktree is removed", async () => {
+    const adapter = new Recording();
+    const { persisted, runDir } = await run(["git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m s"], adapter);
     expect(persisted.status).toBe("failed");
-    expect(persisted.failureCause).toEqual({ cause: "setup-failed", phase: "setup", retries: 0, detail: "exit 2 exit=2" });
-    expect(adapter.calls).toBe(0);
-    expect(persisted.attemptsUsed).toBe(1);
-    expect(existsSync(join(runDir, "attempts", "1", "setup-1.log"))).toBe(true);
-  });
-
-  it("the attempt worktree is removed after a setup failure", async () => {
-    const { runDir } = await run(["exit 2"], new Recording());
+    expect(persisted.failureCause).toEqual({ cause: "setup-failed", phase: "setup", retries: 0, detail: "setup-restore-failed: HEAD moved" });
+    expect([adapter.calls, persisted.attemptsUsed]).toEqual([0, 1]);
     expect(existsSync(join(runDir, "worktrees", "attempt-1"))).toBe(false);
-  });
-
-  it("a setup that writes a non-ignored file ends the run setup-failed naming it", async () => {
-    const adapter = new Recording();
-    const { persisted } = await run(["echo x > stray.txt"], adapter);
-    expect(persisted.failureCause).toEqual({ cause: "setup-failed", phase: "setup", retries: 0, detail: "echo x > stray.txt changed: stray.txt" });
-    expect(adapter.calls).toBe(0);
   });
 
   it("absent setupCommands runs no setup", async () => {
@@ -185,14 +206,12 @@ describe("setup commands in runLoop", () => {
     expect(existsSync(join(runDir, "worktrees", "attempt-1"))).toBe(false);
   });
 
-  // Final-review M6: a command may be 4096 characters; the cause Orca shows is bounded like every other cause detail.
-  it("a failing 4096-character setup command's cause detail is at most 512 bytes", async () => {
-    const command = `exit 3 #${"x".repeat(4096 - 8)}`;
-    expect(command).toHaveLength(4096);
-    const { persisted } = await run([command], new Recording());
-    expect(persisted.failureCause.cause).toBe("setup-failed");
-    expect(persisted.failureCause.detail.startsWith("exit 3 #xxx")).toBe(true);
-    expect(Buffer.byteLength(persisted.failureCause.detail)).toBeLessThanOrEqual(512);
+  // Final-review M6: a command may be 4096 characters; what Orca stores and shows of it is bounded like a cause detail.
+  it("a failing 4096-character setup command's evidence entry is bounded", async () => {
+    const { runDir } = await runWith([`exit 3 #${"x".repeat(4096 - 8)}`], new Recording(), undefined, undefined, ["false"]);
+    const stored = JSON.parse(await readFile(join(runDir, "attempts", "1", "verify.json"), "utf8"));
+    expect(stored.evidence.at(-1)).toMatch(/^setup command failed: exit 3 #x+ exit=3$/);
+    expect(Buffer.byteLength(stored.evidence.at(-1))).toBeLessThanOrEqual(560);
   });
 
   describe("a continuation", () => {
@@ -227,10 +246,10 @@ describe("setup commands in runLoop", () => {
       expect(persisted.failureCause?.cause).not.toBe("setup-failed");
     });
 
-    it("a continuation's setup that changes a restored tracked file fails naming it", async () => {
+    it("a continuation's setup that changes a restored tracked file is put back, and the attempt goes on", async () => {
       const { planCalls, persisted } = await continuation(["echo more >> tracked.txt"]);
-      expect(planCalls).toBe(0);
-      expect(persisted.failureCause).toEqual({ cause: "setup-failed", phase: "setup", retries: 0, detail: "echo more >> tracked.txt changed: tracked.txt" });
+      expect(planCalls).toBe(1);
+      expect(persisted.failureCause?.cause).not.toBe("setup-failed");
     });
   });
 });

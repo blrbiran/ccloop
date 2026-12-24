@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -9,8 +9,8 @@ import { ScriptedAdapter } from "../../src/runtime/scriptedAdapter.js";
 import { createContract, createRepo } from "./optionalFixture.js";
 
 // Final-review M2 ruling, the other half: a setup command stopped by its own cap (15 minutes in production, shortened
-// here so a test can reach it) is the setup's failure, `<cmd> timeout`, not the attempt out of time -- the attempt had
-// time left, so the cap is what the operator must raise or the command what they must fix.
+// here so a test can reach it) is that command's failure, `timeout`, not the attempt out of time -- the attempt had time
+// left, so it goes on (Orca spec 2026-12-24-checks-decide §3).
 vi.mock("../../src/controller/setupCommands.js", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../src/controller/setupCommands.js")>();
   return {
@@ -24,7 +24,7 @@ const execFileAsync = promisify(execFile);
 const dirs: string[] = [];
 afterEach(async () => { for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true }); });
 
-it("a setup command stopped by its cap ends the run setup-failed naming the timeout", async () => {
+it("a setup command stopped by its cap is told to the agent as a timeout, and the attempt goes on", async () => {
   const repo = await createRepo();
   dirs.push(repo);
   await writeFile(join(repo, ".gitignore"), "node_modules/\n");
@@ -34,12 +34,9 @@ it("a setup command stopped by its cap ends the run setup-failed naming the time
   dirs.push(runDir);
   const contract = createContract(repo, ["true"]);
   contract.context.setupCommands = ["sleep 5"];
-  let calls = 0;
+  let setup: unknown;
   const adapter = new ScriptedAdapter([]);
-  adapter.plan = async () => { calls += 1; throw new Error("plan should not run"); };
+  adapter.plan = async (context) => { setup = context.setup; throw new Error("stop after plan started"); };
   await runLoop(contract, runDir, adapter);
-  const persisted = JSON.parse(await readFile(join(runDir, "loop-state.json"), "utf8"));
-  expect(calls).toBe(0);
-  expect(persisted.status).toBe("failed");
-  expect(persisted.failureCause).toEqual({ cause: "setup-failed", phase: "setup", retries: 0, detail: "sleep 5 timeout" });
+  expect(setup).toEqual({ failed: [{ command: "sleep 5", how: "timeout", tail: "" }], putBack: [] });
 });

@@ -131,7 +131,7 @@ it.each(['snapshot','task','total','generic-policy'] as const)('refuses a change
  }finally{await rm(f.root,{recursive:true,force:true});}
 },30000);
 
-it('keeps old --ephemeral archive valid and admits the new argv only with exact private isolation',async()=>{
+it.each(['now','before allow_login_shell'])('keeps old --ephemeral archive valid and admits the new argv only with exact private isolation (the phase values sent %s)',async sent=>{
  const f=await savedRecoveryFixture();try{
   expect((await readSavedResultEligibility(f.input)).status).toBe('eligible');
   const outcomes=f.archive.logs.filter((e:any)=>/\/(execute|plan)\/call-[^/]+\/outcome.json$/.test(e.path));
@@ -139,7 +139,7 @@ it('keeps old --ephemeral archive valid and admits the new argv only with exact 
   for(const [index,entry] of outcomes.entries()){
    const old=originals[index],args=[...old.args];args.splice(args.indexOf('--ephemeral'),1);
    const home=join(f.root,'private','home'),codexHome=join(f.root,'private','codex-home');
-   const {CODEX_PHASE_CONFIG}=await import('../../src/agents/codexIsolation.js');
+   const codex=await import('../../src/agents/codexIsolation.js'),CODEX_PHASE_CONFIG=sent==='now'?codex.CODEX_PHASE_CONFIG:codex.CODEX_PHASE_CONFIG_BEFORE_LOGIN_SHELL;
    const isolated={...old,args:[...args.slice(0,-1),...CODEX_PHASE_CONFIG.flatMap(v=>['-c',v]),'-c',`shell_environment_policy.set.HOME=${JSON.stringify(home)}`,'-'],
     isolation:{home,codexHome,catalogError:null}};
    entry.ref=await f.put(isolated);

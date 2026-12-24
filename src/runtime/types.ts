@@ -29,6 +29,9 @@ export interface LiveNoteInbox { take(phase: "plan" | "execute" | "verify", atte
 
 export type ExtraWorktreeContext = { key: string; worktreePath: string; targetPaths: string[]; requiredChecks: string[] };
 
+/** What this attempt's setup commands left to tell the agent: the ones that failed, and visible changes that were undone. */
+export type SetupReport = { failed: Array<{ command: string; how: string; tail: string }>; putBack: string[] };
+
 export type AttemptContext = {
   contract: LoopContract;
   state: RunState;
@@ -60,6 +63,8 @@ export type AttemptContext = {
   handoff?: HandoffDirs;
   /** Live notes (Orca follow-up G Part 5): set only when notes were taken at this phase's start, oldest first. */
   liveNotes?: LiveNote[];
+  /** Orca spec 2026-12-24-checks-decide §3 S4: set for plan and execute only, when this attempt's setup did not pass cleanly. */
+  setup?: SetupReport;
   /**
    * Live token threshold (ccloop issue #225, spec 2026-11-10-live-token-threshold-design.md): an adapter that sees usage
    * while its call runs (claude, omp) reports the call's running observed total here, a lower bound, each time it grows.

@@ -10,11 +10,11 @@ import type { Writable } from "node:stream";
 import { runSetupCommands, SETUP_DRAIN_CUT_MARKER, SETUP_GATE_SCRIPT, SETUP_LOG_TRUNCATED_MARKER } from "../../src/controller/setupCommands.js";
 import { reapRunProcesses } from "../../src/ownership/reapRunProcesses.js";
 
-// Task setup commands (spec 2026-11-04 §4.4): a contract's setup runs in the attempt worktree before the agent's first
-// phase. It may only write ignored files (dependencies, caches): anything Git can see would become part of the agent's
-// change, so a setup that writes one, exits non-zero or runs past its limit fails by name instead of handing the agent a
-// half-prepared or polluted tree.
+// Task setup commands (spec 2026-11-04 §4.4, changed by Orca spec 2026-12-24-checks-decide §3): a contract's setup runs in the
+// attempt worktree before the agent's first phase. It only prepares: a command that fails is reported and the others still
+// run, and whatever Git can see of what they wrote is put back, because it would become part of the agent's change.
 const execFileAsync = promisify(execFile);
+const CLEAN = { ok: true, failed: [], putBack: [] };
 const dirs: string[] = [];
 afterEach(async () => { for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true }); });
 
@@ -34,13 +34,26 @@ describe("runSetupCommands", () => {
   it("runs every command in order in the worktree", async () => {
     const { root, logDir } = await repo();
     const outcome = await runSetupCommands(["mkdir -p node_modules && echo one >> node_modules/out.txt", "echo two >> node_modules/out.txt"], root, logDir, undefined, 10_000);
-    expect(outcome).toEqual({ ok: true });
+    expect(outcome).toEqual(CLEAN);
     expect(await readFile(join(root, "node_modules", "out.txt"), "utf8")).toBe("one\ntwo\n");
   });
 
   it("a non-zero exit names the command", async () => {
     const { root, logDir } = await repo();
-    expect(await runSetupCommands(["true", "exit 3"], root, logDir, undefined, 10_000)).toEqual({ ok: false, command: "exit 3", detail: "exit 3 exit=3" });
+    expect(await runSetupCommands(["true", "exit 3"], root, logDir, undefined, 10_000)).toEqual({ ok: true, failed: [{ command: "exit 3", how: "exit=3", tail: "" }], putBack: [] });
+  });
+
+  // A group's setup is the union of its tasks': one task's unneeded install must not keep another's needed one from running.
+  it("a failed command does not keep the next one from running, and each failure keeps the end of its output", async () => {
+    const { root, logDir } = await repo();
+    const outcome = await runSetupCommands([`printf 'é%.0s' $(seq 1 3000); echo no such package >&2; exit 1`, "mkdir -p node_modules && touch node_modules/ran", "nosuchprogram-x"], root, logDir, undefined, 10_000);
+    expect(existsSync(join(root, "node_modules", "ran"))).toBe(true);
+    if (!outcome.ok) throw new Error("setup did not end");
+    expect(outcome.failed.map((failure) => failure.how)).toEqual(["exit=1", "exit=127"]);
+    expect(outcome.failed[0]!.tail.endsWith("no such package")).toBe(true);
+    expect(Buffer.byteLength(outcome.failed[0]!.tail)).toBeLessThanOrEqual(4096);
+    expect(outcome.failed[0]!.tail).not.toContain("\uFFFD");
+    expect(outcome.failed[1]!.tail).toContain("nosuchprogram-x");
   });
 
   it("a command over its time limit is killed", async () => {
@@ -53,29 +66,64 @@ describe("runSetupCommands", () => {
     expect(elapsed).toBeLessThan(2000);
   });
 
-  it("writing a tracked or untracked non-ignored file fails", async () => {
+  it("a tracked change and a new file are put back, whether the command passed or failed", async () => {
     const { root, logDir } = await repo();
-    expect(await runSetupCommands(["echo x > new.txt"], root, logDir, undefined, 10_000))
-      .toEqual({ ok: false, command: "echo x > new.txt", detail: "echo x > new.txt changed: new.txt" });
-    const tracked = await repo();
-    expect(await runSetupCommands(["echo more >> tracked.txt"], tracked.root, tracked.logDir, undefined, 10_000))
-      .toEqual({ ok: false, command: "echo more >> tracked.txt", detail: "echo more >> tracked.txt changed: tracked.txt" });
+    expect(await runSetupCommands(["echo x > new.txt", "echo more >> tracked.txt; exit 1"], root, logDir, undefined, 10_000))
+      .toEqual({ ok: true, failed: [{ command: "echo more >> tracked.txt; exit 1", how: "exit=1", tail: "" }], putBack: ["new.txt", "tracked.txt"] });
+    expect(existsSync(join(root, "new.txt"))).toBe(false);
+    expect(await readFile(join(root, "tracked.txt"), "utf8")).toBe("base\n");
   });
 
-  it("a path already changed before setup is named only when setup changes it again", async () => {
+  it("a predecessor's uncommitted work is what setup is put back to", async () => {
     // A continuation starts from its predecessor's dirty tree: the comparison is before against after, not against HEAD.
     const { root, logDir } = await repo();
     await writeFile(join(root, "tracked.txt"), "predecessor\n");
     await writeFile(join(root, "untracked.txt"), "predecessor\n");
-    expect(await runSetupCommands(["mkdir -p node_modules && touch node_modules/x"], root, logDir, undefined, 10_000)).toEqual({ ok: true });
-    expect(await runSetupCommands(["echo again >> untracked.txt"], root, logDir, undefined, 10_000))
-      .toEqual({ ok: false, command: "echo again >> untracked.txt", detail: "echo again >> untracked.txt changed: untracked.txt" });
+    expect(await runSetupCommands(["mkdir -p node_modules && touch node_modules/x"], root, logDir, undefined, 10_000)).toEqual(CLEAN);
+    expect(await runSetupCommands(["echo again >> untracked.txt"], root, logDir, undefined, 10_000)).toEqual({ ok: true, failed: [], putBack: ["untracked.txt"] });
+    expect(await readFile(join(root, "untracked.txt"), "utf8")).toBe("predecessor\n");
+  });
+
+  it("a setup that commits cannot be put back: it ends setup by name", async () => {
+    const { root, logDir } = await repo();
+    expect(await runSetupCommands(["git commit -q --allow-empty -m setup"], root, logDir, undefined, 10_000))
+      .toEqual({ ok: false, detail: "setup-restore-failed: HEAD moved" });
+  });
+
+  it("a setup cut short by a handoff or by the attempt's time leaves nothing of itself", async () => {
+    const { root, logDir } = await repo();
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 300);
+    await expect(runSetupCommands(["echo half > lock.json; sleep 5"], root, logDir, controller.signal, 10_000)).rejects.toMatchObject({ name: "AbortError" });
+    expect(existsSync(join(root, "lock.json"))).toBe(false);
+    expect(await runSetupCommands(["echo half > lock.json; sleep 5"], root, logDir, undefined, 300)).toMatchObject({ ok: false, outOfTime: true });
+    expect(existsSync(join(root, "lock.json"))).toBe(false);
+  });
+
+  // Orca spec 2026-12-24-checks-decide §2 P4: macOS's /etc/profile would put /usr/bin before the caller's directories.
+  it("a command finds programs in the order of the PATH it inherits, with no login profile", async () => {
+    const { root, logDir } = await repo();
+    const home = join(logDir, "..", "..", "home"), bin = join(home, "bin");
+    await mkdir(bin, { recursive: true });
+    await writeFile(join(bin, "python3"), "#!/bin/sh\necho marker\n", { mode: 0o755 });
+    await writeFile(join(home, ".profile"), "echo profile-read\n");
+    const saved = { PATH: process.env.PATH, HOME: process.env.HOME };
+    try {
+      process.env.PATH = `${bin}:${saved.PATH}`; process.env.HOME = home;
+      expect(await runSetupCommands(["python3"], root, logDir, undefined, 10_000)).toEqual(CLEAN);
+    } finally { process.env.PATH = saved.PATH; process.env.HOME = saved.HOME; }
+    expect(await readFile(join(logDir, "setup-1.log"), "utf8")).toBe("marker\n");
+  });
+
+  it("no time left at all is out of time, not a failed command", async () => {
+    const { root, logDir } = await repo();
+    expect(await runSetupCommands(["true"], root, logDir, undefined, 0)).toEqual({ ok: false, detail: "true timeout", outOfTime: true });
   });
 
   it("stdin is closed", async () => {
     const { root, logDir } = await repo();
     const started = Date.now();
-    expect(await runSetupCommands(["read x; echo got"], root, logDir, undefined, 3_000)).toEqual({ ok: true });
+    expect(await runSetupCommands(["read x; echo got"], root, logDir, undefined, 3_000)).toEqual(CLEAN);
     expect(Date.now() - started).toBeLessThan(2000);
     expect(await readFile(join(logDir, "setup-1.log"), "utf8")).toContain("got\n");
   });
@@ -84,7 +132,7 @@ describe("runSetupCommands", () => {
   // still drained (the command ends ok, it is not blocked on a full pipe) and one marker line says it was cut.
   it("20 MiB of output is streamed to the log, capped at 16 MiB with one marker", { timeout: 30_000 }, async () => {
     const { root, logDir } = await repo();
-    expect(await runSetupCommands(["head -c 20971520 /dev/zero | tr '\\0' a"], root, logDir, undefined, 20_000)).toEqual({ ok: true });
+    expect(await runSetupCommands(["head -c 20971520 /dev/zero | tr '\\0' a"], root, logDir, undefined, 20_000)).toEqual(CLEAN);
     const path = join(logDir, "setup-1.log");
     const marker = `\n${SETUP_LOG_TRUNCATED_MARKER}\n`;
     expect(SETUP_LOG_TRUNCATED_MARKER).toBe("[ccloop: setup output truncated at 16777216 bytes]");
@@ -98,14 +146,14 @@ describe("runSetupCommands", () => {
 
   it("output under the cap has no marker", async () => {
     const { root, logDir } = await repo();
-    expect(await runSetupCommands(["echo small"], root, logDir, undefined, 10_000)).toEqual({ ok: true });
+    expect(await runSetupCommands(["echo small"], root, logDir, undefined, 10_000)).toEqual(CLEAN);
     expect(await readFile(join(logDir, "setup-1.log"), "utf8")).not.toContain("truncated");
   });
 
   // Fix round 1 ruling: a command killed by a signal that is not the time limit is named by the signal.
   it("a command killed by a signal names the signal", async () => {
     const { root, logDir } = await repo();
-    expect(await runSetupCommands(["kill -9 $$"], root, logDir, undefined, 10_000)).toEqual({ ok: false, command: "kill -9 $$", detail: "kill -9 $$ signal=SIGKILL" });
+    expect(await runSetupCommands(["kill -9 $$"], root, logDir, undefined, 10_000)).toEqual({ ok: true, failed: [{ command: "kill -9 $$", how: "signal=SIGKILL", tail: "" }], putBack: [] });
   });
 
   // Fix round 1 ruling: any other setup error is a setup failure by name, not an unknown controller failure.
@@ -113,9 +161,7 @@ describe("runSetupCommands", () => {
     const { root, logDir } = await repo();
     await mkdir(join(logDir, "setup-1.log"), { recursive: true });
     const outcome = await runSetupCommands(["true"], root, logDir, undefined, 10_000);
-    expect(outcome.ok).toBe(false);
-    expect(outcome.ok === false && outcome.command).toBe("true");
-    expect(outcome.ok === false && outcome.detail).toMatch(/^true error=EISDIR/);
+    expect(outcome).toMatchObject({ ok: true, failed: [{ command: "true", how: expect.stringMatching(/^error=EISDIR/) }] });
   });
 
   it("an error before any command is a setup failure named setup", async () => {
@@ -131,7 +177,7 @@ describe("runSetupCommands", () => {
     const registered: Array<{ pid: number; pgid: number; startedAt: string; phase: string }> = [];
     expect(await runSetupCommands(["true", "mkdir -p node_modules && echo $$ > node_modules/pid"], root, logDir, undefined, 10_000, {
       onProcessRegistered: async (registration) => { registered.push(registration); },
-    })).toEqual({ ok: true });
+    })).toEqual(CLEAN);
     expect(registered).toHaveLength(2);
     for (const entry of registered) expect([entry.phase, entry.pgid === entry.pid, typeof entry.startedAt, entry.startedAt.length > 0]).toEqual(["setup", true, "string", true]);
     // The registered pid is the one the command itself runs as.
@@ -166,8 +212,7 @@ describe("runSetupCommands", () => {
 
   it("each command has its own log, stdout and stderr together", async () => {
     const { root, logDir } = await repo();
-    expect(await runSetupCommands(["echo out; echo err >&2", "echo second"], root, logDir, undefined, 10_000)).toEqual({ ok: true });
-    // toContain, not toBe: `sh -lc` reads the login profile, which may print on some machines.
+    expect(await runSetupCommands(["echo out; echo err >&2", "echo second"], root, logDir, undefined, 10_000)).toEqual(CLEAN);
     expect(await readFile(join(logDir, "setup-1.log"), "utf8")).toContain("out\nerr\n");
     expect(await readFile(join(logDir, "setup-2.log"), "utf8")).toContain("second\n");
     expect(await readFile(join(logDir, "setup-2.log"), "utf8")).not.toContain("out");
@@ -189,7 +234,7 @@ describe("runSetupCommands", () => {
     let pgid = 0;
     expect(await runSetupCommands(["sleep 5 </dev/null >/dev/null 2>&1 & echo started"], root, logDir, undefined, 10_000, {
       onProcessRegistered: async (registration) => { pgid = registration.pgid; },
-    })).toEqual({ ok: true });
+    })).toEqual(CLEAN);
     expect(pgid).toBeGreaterThan(0);
     // SIGKILL is delivered at once; the orphaned children are reaped by init a moment later.
     const deadline = Date.now() + 1000;
@@ -227,7 +272,7 @@ describe("runSetupCommands", () => {
     try {
       // The shell exits at once; the escaped process keeps the pipe open past the 1 s limit, inside the 2 s drain.
       const outcome = await runSetupCommands([`mkdir -p node_modules; perl -e 'use POSIX; setsid(); open(F, ">", "${escaped}"); print F $$; close F; sleep 30' & echo before-exit`], root, logDir, undefined, 1_000);
-      expect(outcome).toEqual({ ok: true });
+      expect(outcome).toEqual(CLEAN);
       const log = await readFile(join(logDir, "setup-1.log"), "utf8");
       expect(log).toContain("before-exit");
       expect(log).toContain(SETUP_DRAIN_CUT_MARKER);
@@ -239,7 +284,7 @@ describe("runSetupCommands", () => {
 
   it("a drain that ends on its own leaves no drain marker", async () => {
     const { root, logDir } = await repo();
-    expect(await runSetupCommands(["echo small"], root, logDir, undefined, 10_000)).toEqual({ ok: true });
+    expect(await runSetupCommands(["echo small"], root, logDir, undefined, 10_000)).toEqual(CLEAN);
     const log = await readFile(join(logDir, "setup-1.log"), "utf8");
     expect(log).toBe("small\n");
   });
@@ -249,9 +294,9 @@ describe("runSetupCommands", () => {
   it("a timeout at the attempt's remaining time is out of time; one at the cap is not", async () => {
     const { root, logDir } = await repo();
     expect(await runSetupCommands(["sleep 5"], root, logDir, undefined, 300, { commandTimeoutMs: 10_000 }))
-      .toEqual({ ok: false, command: "sleep 5", detail: "sleep 5 timeout", outOfTime: true });
+      .toEqual({ ok: false, detail: "sleep 5 timeout", outOfTime: true });
     expect(await runSetupCommands(["sleep 5"], root, logDir, undefined, 10_000, { commandTimeoutMs: 300 }))
-      .toEqual({ ok: false, command: "sleep 5", detail: "sleep 5 timeout" });
+      .toEqual({ ok: true, failed: [{ command: "sleep 5", how: "timeout", tail: "" }], putBack: [] });
   });
 
   // Final-review M4: a controller crash mid-setup leaves the command's group running; resume reaps only what a
@@ -268,7 +313,7 @@ describe("runSetupCommands", () => {
       expect(existsSync(join(logDir, "setup-1", "outcome.json"))).toBe(false);
       const started = Date.now();
       expect(await reapRunProcesses(runDir, { graceMs: 2000 })).toEqual({ ok: true, reaped: 1 });
-      expect((await running).ok).toBe(false);
+      expect(await running).toMatchObject({ ok: true, failed: [{ how: "signal=SIGTERM" }] });
       expect(Date.now() - started).toBeLessThan(10_000);
       // Once ended, the command is finished for the reaper.
       expect(existsSync(join(logDir, "setup-1", "outcome.json"))).toBe(true);
