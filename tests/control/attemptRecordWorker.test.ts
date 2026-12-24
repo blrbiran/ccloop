@@ -18,11 +18,12 @@ import { sealCodex } from "./agentsFixture.js";
 const dirs: string[] = [];
 afterEach(async () => { for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true }); });
 
-async function handoffDuringSetup(attemptDelivery: boolean) {
-  const runtime = await codexFixture("high-usage");
+async function handoffDuringCheck(attemptDelivery: boolean) {
+  const runtime = await codexFixture("integration");
   dirs.push(runtime.dir);
-  // Setup stands in for the agent's edits: a tracked change, an untracked file, and an ignored file.
-  runtime.contract.context.setupCommands = ["printf '42\\n' > answer.txt; printf 'u\\n' > untracked.txt; printf 'x.log\\n' > .gitignore; printf 'i\\n' > x.log; touch setup-wrote; sleep 5"];
+  // A check stands in for the agent's edits: a tracked change, an untracked file, and an ignored file (what setup writes is
+  // put back before the agent starts, Orca spec 2026-12-24-checks-decide §3).
+  runtime.contract.verification.requiredChecks = ["printf '42\\n' > answer.txt; printf 'u\\n' > untracked.txt; printf 'x.log\\n' > .gitignore; printf 'i\\n' > x.log; touch check-wrote; sleep 5"];
   const sealed = await sealCodex(runtime.config as Parameters<typeof sealCodex>[0]);
   const amount = { tokens: 100_000, activeMs: 60_000, attempts: 1, sessions: 1 };
   const base = (await exec("git", ["rev-parse", "HEAD"], { cwd: runtime.repo })).stdout.trim();
@@ -44,7 +45,7 @@ async function handoffDuringSetup(attemptDelivery: boolean) {
   await writeAccepted(sourceDir, { protocol: 1, envelopeHash: canonicalHash(envelope), executionId: "execution-1", configHash: envelope.claim.configHash,
     generation: 1, acceptedAt: new Date().toISOString(), launch: "intended", worker: null });
   const worker = runControlWorker(["--source-dir", sourceDir, "--execution-id", "execution-1", "--nonce", "nonce-1"]);
-  const wrote = join(sourceDir, "run", "worktrees", "attempt-1", "setup-wrote");
+  const wrote = join(sourceDir, "run", "worktrees", "attempt-1", "check-wrote");
   for (let i = 0; i < 1000 && !existsSync(wrote); i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
   expect(existsSync(wrote)).toBe(true);
   await requestHandoff(envelope, { protocol: 1, requestId: "stop-1", runId: "run-p1", generation: 1, reason: "human", deadlineAt: new Date().toISOString() });
@@ -56,7 +57,7 @@ async function handoffDuringSetup(attemptDelivery: boolean) {
 }
 
 it("P1-1/P1-2: with the key a kept worktree is recorded live, removed, both refs set, and no result repository exists", { timeout: 90_000 }, async () => {
-  const { runtime, sourceDir, base, collected } = await handoffDuringSetup(true);
+  const { runtime, sourceDir, base, collected } = await handoffDuringCheck(true);
   expect(collected.candidate).not.toBeNull();
   expect(collected.attempt).toMatchObject({ attempt: 1, base, head: base, capture: "live", worktree: "removed", ref: "refs/ccloop/run-p1/attempts/1" });
   const sha = collected.attempt.sha as string;
@@ -69,13 +70,13 @@ it("P1-1/P1-2: with the key a kept worktree is recorded live, removed, both refs
   expect(await git("rev-parse", `${sha}^`)).toBe(base);
   expect(await git("rev-parse", `${sha}^{tree}`)).toBe(collected.attempt.tree);
   const paths = (await git("ls-tree", "-r", "--name-only", sha)).split("\n");
-  expect(paths).toEqual(expect.arrayContaining([".gitignore", "answer.txt", "untracked.txt", "setup-wrote"]));
+  expect(paths).toEqual(expect.arrayContaining([".gitignore", "answer.txt", "untracked.txt", "check-wrote"]));
   expect(paths).not.toContain("x.log");
   expect(await git("show", `${sha}:answer.txt`)).toBe("42");
 });
 
 it("P1-2: without the key the same run makes <sourceDir>/repo and collect has no attempt", { timeout: 90_000 }, async () => {
-  const { sourceDir, collected } = await handoffDuringSetup(false);
+  const { sourceDir, collected } = await handoffDuringCheck(false);
   expect(collected.candidate).not.toBeNull();
   expect(Object.hasOwn(collected, "attempt")).toBe(false);
   expect(existsSync(join(sourceDir, "repo", ".git"))).toBe(true);

@@ -25,8 +25,9 @@ async function argsOf(phase: Phase, isolated: boolean, toolRules?: ToolRulesV1, 
 }
 const golden = async (phase: Phase) => {
   const archived=JSON.parse(await readFile(new URL(`../../fixtures/toolRules/golden-2a2ae53/codex-${phase}.json`, import.meta.url), "utf8")) as { legacy: string[]; isolated: string[] };
-  // Ruling #225/#297: historical golden remains immutable; current isolated argv loses only --ephemeral.
-  return {legacy:archived.legacy,isolated:archived.isolated.filter(arg=>arg!=="--ephemeral")};
+  // Ruling #225/#297: historical golden remains immutable; current isolated argv loses only --ephemeral, and (Orca spec
+  // 2026-12-24-checks-decide §2 P5) gains allow_login_shell=false after the phase's other fixed values.
+  return {legacy:archived.legacy,isolated:archived.isolated.filter(arg=>arg!=="--ephemeral").flatMap(arg=>arg==="features.hooks=false"?[arg,"-c","allow_login_shell=false"]:[arg])};
 };
 /** The golden argv with `pairs` inserted right before the trailing `-` (the prompt on stdin). */
 const plus = (args: string[], pairs: string[]) => [...args.slice(0, -1), ...pairs, "-"];

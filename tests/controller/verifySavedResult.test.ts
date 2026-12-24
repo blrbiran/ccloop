@@ -175,7 +175,9 @@ it('r1 retains unchanged returned-result interruption without replaying paid pha
 it.each([false,true])('r1 command interruption modified=%s checks recovery integrity without inventing provider usage',async modified=>{
  const f=await savedRecoveryFixture();let stopped:Promise<void>|undefined;try{
   const {mkdir,stat}=await import('node:fs/promises'),home=join(f.root,'command-home'),ready=join(f.root,'command-ready');await mkdir(home,{mode:0o700});
-  await writeFile(join(home,'.profile'),(modified?"printf changed > answer.txt\n":'')+`printf ready > '${ready}'\nwhile :; do sleep 1; done\n`);vi.stubEnv('HOME',home);
+  // The archived check is `node -e ...`, found on PATH: this one stands in for it (no login profile is read any more, Orca
+  // spec 2026-12-24-checks-decide §2 P4).
+  await writeFile(join(home,'node'),'#!/bin/sh\n'+(modified?"printf changed > answer.txt\n":'')+`printf ready > '${ready}'\nwhile :; do sleep 1; done\n`,{mode:0o755});vi.stubEnv('PATH',`${home}:${process.env.PATH}`);
   const abort=new AbortController(),observations:any[]=[];let verify=0;
   stopped=(async()=>{for(let i=0;i<250;i++){try{await stat(ready);abort.abort();return;}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}await new Promise(r=>setTimeout(r,20));}throw Error('command was not entered');})();
   const state=await runLoop(f.input.work.contract,f.runDir,{plan:async()=>{throw Error('plan replay');},execute:async()=>{throw Error('execute replay');},verify:async()=>{verify++;return {...verified,tokenUsage:7};}},{savedResultRecovery:f.input,phaseSignal:abort.signal,onPhaseSettled:async o=>{observations.push(o);}});await stopped;
