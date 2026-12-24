@@ -45,7 +45,7 @@ describe("the Directories section (C7)", () => {
     expect(prompt).not.toContain(CHANGED_FILES);
   });
 
-  it("without extra worktrees: no section, and the executor prompt is the 2a2ae53 golden with the D6 lines replaced", async () => {
+  it("without extra worktrees: no section, and the executor prompt is the 2a2ae53 golden with the ruled lines replaced", async () => {
     const single = loopContractSchema.parse(structuredClone(RAW_CONTRACT));
     const plain = { contract: single, worktreePath: "/run/worktrees/attempt-1", plan } as unknown as AttemptContext;
     expect(buildExecutorPrompt({ contract: single, plan } as unknown as AttemptContext)).toBe(await currentExecutorPromptGolden());

@@ -89,7 +89,7 @@ describe("executor prompt and tool rules", () => {
   const plan = { summary: "Set answer to 42", primaryTargetPaths: ["answer.txt"] };
   const executor = (raw: unknown) => buildExecutorPrompt({ contract: loopContractSchema.parse(raw), plan } as unknown as AttemptContext);
 
-  it("without toolRules: byte-identical to the 2a2ae53 golden with the D6 lines replaced", async () => {
+  it("without toolRules: byte-identical to the 2a2ae53 golden with the ruled lines replaced", async () => {
     expect(executor(RAW_CONTRACT)).toBe(await currentExecutorPromptGolden());
   });
 

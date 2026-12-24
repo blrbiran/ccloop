@@ -10,9 +10,15 @@ export const EXECUTOR_PROMPT_REPLACEMENTS: ReadonlyArray<readonly [before: strin
     'When possible, include optional taskResult metadata in that same complete or partial object: {"schema":"task-result-v1","goal":string,"completedWork":string[],"conclusions":string[],"outputs":[{"path":string,"label":string}],"limitations":string[]}.',
     'When possible, include optional taskResult metadata as one nested object under the "taskResult" key of that complete or partial object, never as top-level fields: "taskResult":{"schema":"task-result-v1","goal":string,"completedWork":string[],"conclusions":string[],"outputs":[{"path":string,"label":string}],"limitations":string[]}. decisions, debug and flow, when you report them, are top-level keys beside changedFiles, not inside taskResult.',
   ],
+  // The person, 2026-12-24 (Orca session 0bf4bcd6): Orca writes the undo of landed work, so the agent is not asked for one.
+  // This also retires batch D6's sentence on the undo of a change-nothing decision (issue 138).
   [
-    "undo.how names what to change back: the files or fields (for example: restore the retry loop in src/x.ts), or a command when one applies; git revert only fits right after the change lands, so do not rely on it.",
-    'undo.how names what to change back: the files or fields (for example: restore the retry loop in src/x.ts), or a command when one applies; git revert only fits right after the change lands, so do not rely on it. When you chose to change nothing or declined a change, undo.how names that declined change concretely, with its file path or field (for example: if needed, add boundary assertions to test/math.test.js), not "nothing to undo".',
+    'Also report the decisions you made in this attempt as decisions, in that same object: [{"question":string,"chose":string,"alternatives":[{"option":string,"why_not":string}],"because":string,"undo":{"how":string,"cost":string,"blast_radius":string},"scope":string,"kind":string,"importance":string}]. A decision is (a) a question you would have stopped to ask the human in an interactive session, with options, or (b) a direction, architecture or interface choice or change. Do not stop to ask: choose, continue, and report it.',
+    'Also report the decisions you made in this attempt as decisions, in that same object: [{"question":string,"chose":string,"alternatives":[{"option":string,"why_not":string}],"because":string,"scope":string,"kind":string,"importance":string}]. A decision is (a) a question you would have stopped to ask the human in an interactive session, with options, or (b) a direction, architecture or interface choice or change. Do not stop to ask: choose, continue, and report it.',
+  ],
+  [
+    'undo.how names what to change back: the files or fields (for example: restore the retry loop in src/x.ts), or a command when one applies; git revert only fits right after the change lands, so do not rely on it.',
+    "When reverting the commit would not take a decision's effect back (a migration already run, a message sent), say so in because.",
   ],
 ];
 
