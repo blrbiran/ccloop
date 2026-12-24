@@ -99,6 +99,23 @@ describe("a run is stopped mid-call when its total reaches the live ceiling", ()
     expect(execute.tokenUsage!).toBeLessThan(40 * 2_000);
   }, 60_000);
 
+  it.each(["plan", "execute"] as const)("a ceiling raised while the stopped %s winds down is not the one the stop records", async (phase) => {
+    // Orca settles the stop against the recorded ceiling: one the run never reached reads as a run that used up its own budget.
+    const { w, contract } = await budgetWorld();
+    await writeFile(`${w.marker}.usage-stream.json`, JSON.stringify({ phase, messages: 40, tokens: 500, intervalMs: 100 }));
+    let ceiling = group(1_000);
+    const adapter = new OmpAdapter(await ompInstallation(w) as never);
+    const inner = adapter[phase].bind(adapter) as (context: { abortSignal: AbortSignal }) => Promise<never>;
+    adapter[phase] = ((context: { abortSignal: AbortSignal }) => {
+      context.abortSignal.addEventListener("abort", () => { ceiling = group(1_000_000, 2); });
+      return inner(context);
+    }) as never;
+    const { state, settled } = await run(w, contract, adapter, { current: () => ceiling, baseTokens: 0 });
+    expect(ceiling.revision).toBe(2);
+    // mutation: read the live ceiling again when the stop is recorded -> revision 2 and 1,000,000 tokens, red
+    expect(state.liveCeilingStop).toEqual({ revision: 1, tokens: 1_000, cause: "group", observedTokens: total(settled), phase, at: "mid-call" });
+  }, 60_000);
+
   it("a resumed run counts the tokens of its earlier invocation", async () => {
     // 900 tokens were recorded before this invocation: the plan is stopped at its first 100-token message.
     const { w, contract } = await budgetWorld();

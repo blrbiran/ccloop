@@ -91,7 +91,7 @@ type PhaseOutcome<T> =
       result?: T;
       abortedError?: unknown;
       /** Live token threshold (issue #225): the phase was stopped because its observed total passed the threshold. */
-      budgetStop?: { observedTokens: number; liveCeiling?: true };
+      budgetStop?: { observedTokens: number; liveCeiling?: LiveCeiling };
     };
 
 const execFileAsync = promisify(execFile);
@@ -792,7 +792,7 @@ function isToolRuleViolation(error: unknown): boolean {
 async function runPhaseWithTimeout<T>(
   timeoutMs: number,
   operation: (abortSignal: AbortSignal, onObservedUsage: (tokens: number) => void, idleLedger: IdleLedger) => Promise<T>,
-  options?: { awaitAbortedResult?: boolean; liveTokenThreshold?: number | null; liveCeilingThreshold?: () => number | null },
+  options?: { awaitAbortedResult?: boolean; liveTokenThreshold?: number | null; liveCeiling?: { current(): LiveCeiling; runTokensBeforePhase: number } },
 ): Promise<PhaseOutcome<T>> {
   const startedAtMs = Date.now();
 
@@ -810,7 +810,9 @@ async function runPhaseWithTimeout<T>(
   // stopped through the same abort a timeout uses, with a reason the adapter can recognise.
   const threshold = options?.liveTokenThreshold ?? null;
   let observedTokens = 0;
-  let ceilingStop = false;
+  // The ceiling the stop was decided against. Orca may raise the live one while the agent is still going down; a stop that
+  // recorded the raised value would name a ceiling the run never reached.
+  let stoppedAtCeiling: LiveCeiling | undefined;
   let stopForBudget: () => void = () => undefined;
   const budgetStop = new Promise<{ kind: "budget" }>((resolve) => { stopForBudget = () => resolve({ kind: "budget" }); });
   const onObservedUsage = (tokens: number): void => {
@@ -822,27 +824,22 @@ async function runPhaseWithTimeout<T>(
     }
     // Live token ceiling (Orca tester follow-up G part 2): re-evaluated on every observation, so a ceiling Orca raised while
     // the phase streams lets it go on; reaching it stops the phase through the same abort as the threshold above.
-    const ceiling = options?.liveCeilingThreshold?.() ?? null;
-    if (ceiling !== null && tokens >= ceiling && !abortController.signal.aborted) {
-      ceilingStop = true;
-      abortController.abort(LIVE_TOKEN_STOP_REASON);
-      stopForBudget();
-    }
+    stopAtCeiling();
+  };
+  const stopAtCeiling = (): void => {
+    if (options?.liveCeiling === undefined || abortController.signal.aborted) return;
+    const ceiling = options.liveCeiling.current();
+    if (observedTokens < phaseCeilingThreshold(options.liveCeiling.runTokensBeforePhase, ceiling)) return;
+    stoppedAtCeiling = ceiling;
+    abortController.abort(LIVE_TOKEN_STOP_REASON);
+    stopForBudget();
   };
   const operationPromise = operation(abortController.signal, onObservedUsage, idleLedger).catch((error: unknown) => {
     throw new PhaseExecutionError(working(Date.now() - startedAtMs), error);
   });
   // Tester #369: the ceiling is the same predicate as above, evaluated on a tick as well, so a ceiling Orca lowered while
   // the phase emits nothing still stops it within about a second. It never aborts without a configured ceiling.
-  const ceilingTimer = options?.liveCeilingThreshold === undefined ? undefined : setInterval(() => {
-    if (abortController.signal.aborted) return;
-    const ceiling = options?.liveCeilingThreshold?.() ?? null;
-    if (ceiling !== null && observedTokens >= ceiling) {
-      ceilingStop = true;
-      abortController.abort(LIVE_TOKEN_STOP_REASON);
-      stopForBudget();
-    }
-  }, LIVE_CEILING_TICK_MS);
+  const ceilingTimer = options?.liveCeiling === undefined ? undefined : setInterval(stopAtCeiling, LIVE_CEILING_TICK_MS);
 
   try {
     const outcome = await Promise.race([
@@ -862,10 +859,10 @@ async function runPhaseWithTimeout<T>(
       // the time it actually ran: unlike a timeout, a budget stop did not use up its window.
       try {
         const result = await operationPromise;
-        return { timedOut: true, elapsedMs: working(Date.now() - startedAtMs), result, budgetStop: { observedTokens, ...(ceilingStop ? { liveCeiling: true as const } : {}) } };
+        return { timedOut: true, elapsedMs: working(Date.now() - startedAtMs), result, budgetStop: { observedTokens, ...(stoppedAtCeiling === undefined ? {} : { liveCeiling: stoppedAtCeiling }) } };
       } catch (error) {
         if (isCodexSkillFailure(error)) throw error;
-        return { timedOut: true, elapsedMs: working(Date.now() - startedAtMs), abortedError: error, budgetStop: { observedTokens, ...(ceilingStop ? { liveCeiling: true as const } : {}) } };
+        return { timedOut: true, elapsedMs: working(Date.now() - startedAtMs), abortedError: error, budgetStop: { observedTokens, ...(stoppedAtCeiling === undefined ? {} : { liveCeiling: stoppedAtCeiling }) } };
       }
     }
 
@@ -1897,13 +1894,13 @@ export async function runLoopFromState(
   // phase it is checked at the boundary, which is the only stop for an adapter that reports usage only as a turn ends (codex).
   const liveCeiling = recovery ? undefined : options?.liveCeiling;
   const ceilingRunTokens = (): number => (liveCeiling?.baseTokens ?? 0) + observedTokens;
-  const phaseCeilingThresholdOf = liveCeiling === undefined ? undefined : () => phaseCeilingThreshold(ceilingRunTokens(), liveCeiling.current());
-  const liveCeilingStopOf = (phase: PhaseName, at: LiveCeilingStopV1["at"]): LiveCeilingStopV1 => {
-    const ceiling = liveCeiling!.current();
-    return { revision: ceiling.revision, tokens: ceiling.tokens, cause: ceiling.cause, observedTokens: ceilingRunTokens(), phase, at };
+  const phaseCeiling = () => liveCeiling === undefined ? undefined : { current: () => liveCeiling.current(), runTokensBeforePhase: ceilingRunTokens() };
+  const liveCeilingStopOf = (ceiling: LiveCeiling, phase: PhaseName, at: LiveCeilingStopV1["at"]): LiveCeilingStopV1 =>
+    ({ revision: ceiling.revision, tokens: ceiling.tokens, cause: ceiling.cause, observedTokens: ceilingRunTokens(), phase, at });
+  const boundaryCeilingStop = (phase: PhaseName): LiveCeilingStopV1 | undefined => {
+    const ceiling = liveCeiling?.current();
+    return ceiling !== undefined && ceilingReachedAtBoundary(ceilingRunTokens(), ceiling) ? liveCeilingStopOf(ceiling, phase, "boundary") : undefined;
   };
-  const boundaryCeilingStop = (phase: PhaseName): LiveCeilingStopV1 | undefined =>
-    liveCeiling !== undefined && ceilingReachedAtBoundary(ceilingRunTokens(), liveCeiling.current()) ? liveCeilingStopOf(phase, "boundary") : undefined;
   const handoffRequested = (): boolean => options?.stopRequested?.requested === true;
   const handoffAborted = (): boolean => options?.phaseSignal?.aborted === true;
   // A live-ceiling stop keeps its paid work (Orca #478, Orca spec 2026-11-25-ceiling-stop-keeps-work-design.md §5.1): a stop
@@ -2221,7 +2218,7 @@ export async function runLoopFromState(
         const planNotes = await notesAt("plan", attempt);
         const planOutcome = await runPhaseWithTimeout(planTimeoutMs, (abortSignal, onObservedUsage, idleLedger) =>
           attemptAdapter.plan({ ...buildAttemptContext(contract, state, runDir, attempt, worktreePath, abortSignal, undefined, undefined, options), ...lastFailureContext(), ...noteFor(attempt), ...memoryFor(), ...handoffFor(), ...planNotes, onObservedUsage, idleLedger }),
-          { awaitAbortedResult: attemptAdapter.awaitAbortedPhaseCleanup === true, liveTokenThreshold: phaseTokenThreshold(), liveCeilingThreshold: phaseCeilingThresholdOf },
+          { awaitAbortedResult: attemptAdapter.awaitAbortedPhaseCleanup === true, liveTokenThreshold: phaseTokenThreshold(), liveCeiling: phaseCeiling() },
         );
 
         if (handoffAborted()) {
@@ -2232,11 +2229,11 @@ export async function runLoopFromState(
         if (planOutcome.timedOut) {
           const planStopTokens = budgetStopTokens(planOutcome);
           await settlePhase("plan", attempt, planOutcome.elapsedMs, planStopTokens === undefined ? undefined : { tokenUsage: planStopTokens }, true);
-          const planCeiling = planOutcome.budgetStop?.liveCeiling === true;
+          const planCeiling = planOutcome.budgetStop?.liveCeiling;
           state = await persistTerminalState(
             runDir,
             writeOwnedRunState,
-            planCeiling ? await ceilingStopState(liveCeilingStopOf("plan", "mid-call"), "plan") : state,
+            planCeiling ? await ceilingStopState(liveCeilingStopOf(planCeiling, "plan", "mid-call"), "plan") : state,
             "exhausted",
             planCeiling ? LIVE_CEILING_STOP_REASON : hasBudgetExceeded(state) ? BUDGET_EXHAUSTED_REASON : getPhaseTimeoutReason("plan", planTimeoutMs),
           );
@@ -2299,10 +2296,10 @@ export async function runLoopFromState(
         : await runPhaseWithTimeout(
         executeTimeoutMs,
         (abortSignal, onObservedUsage, idleLedger) => attemptAdapter.execute({ ...buildAttemptContext(contract, state, runDir, attempt, worktreePath, abortSignal, plan, undefined, options), ...lastFailureContext(), ...noteFor(attempt), ...memoryFor(), ...handoffFor(), ...executeNotes, onObservedUsage, idleLedger }),
-        { awaitAbortedResult: true, liveTokenThreshold: phaseTokenThreshold(), liveCeilingThreshold: phaseCeilingThresholdOf },
+        { awaitAbortedResult: true, liveTokenThreshold: phaseTokenThreshold(), liveCeiling: phaseCeiling() },
       );
       const executeStopTokens = budgetStopTokens(executeOutcome);
-      const executeCeiling = executeOutcome.timedOut && executeOutcome.budgetStop?.liveCeiling === true;
+      const executeCeiling = executeOutcome.timedOut ? executeOutcome.budgetStop?.liveCeiling : undefined;
 
       if (executeOutcome.timedOut && isToolRuleViolation(executeOutcome.abortedError)) throw executeOutcome.abortedError;
 
@@ -2339,7 +2336,7 @@ export async function runLoopFromState(
           state = await persistTerminalState(
             runDir,
             writeOwnedRunState,
-            executeCeiling ? await ceilingStopState(liveCeilingStopOf("execute", "mid-call"), "execute") : state,
+            executeCeiling ? await ceilingStopState(liveCeilingStopOf(executeCeiling, "execute", "mid-call"), "execute") : state,
             "exhausted",
             executeCeiling ? LIVE_CEILING_STOP_REASON : hasBudgetExceeded(state) ? BUDGET_EXHAUSTED_REASON : getPhaseTimeoutReason("execute", executeTimeoutMs),
             timedOutCallCause(executeOutcome.abortedError),
@@ -2439,7 +2436,7 @@ export async function runLoopFromState(
             detail: `failureType error, ${completedExecution.changedFiles.length} changed file(s): ${completedExecution.failureMessage}`,
           });
         } else {
-          const partialCeiling = executeCeiling ? liveCeilingStopOf("execute", "mid-call") : undefined;
+          const partialCeiling = executeCeiling ? liveCeilingStopOf(executeCeiling, "execute", "mid-call") : undefined;
           // #478: a resumable ceiling stop ends exhausted whatever the partial says -- Orca's ceiling settle takes only an
           // exhausted stop, and the continuation resumes this execute.
           const partialResumes = partialCeiling !== undefined && resumableCeilingStop(partialCeiling);
@@ -2482,7 +2479,7 @@ export async function runLoopFromState(
         return state;
       }
 
-      const ceilingBeforeVerify = executeCeiling ? liveCeilingStopOf("execute", "mid-call") : boundaryCeilingStop("verify");
+      const ceilingBeforeVerify = executeCeiling ? liveCeilingStopOf(executeCeiling, "execute", "mid-call") : boundaryCeilingStop("verify");
       if (hasBudgetExceeded(state) || ceilingBeforeVerify !== undefined) {
         await guardedWriteArtifacts(() => writeCompletedAttemptArtifacts(runDir, attempt, plan, completedExecution));
         const parked = isPartialExecutionResult(completedExecution) || ceilingBeforeVerify !== undefined ? null : await parkAllowance("verify");
@@ -2552,7 +2549,7 @@ export async function runLoopFromState(
             attempt + inheritedAttempts === 1 && recovery === undefined,
             () => notesAt("verify", attempt),
           ),
-          { awaitAbortedResult: recovery !== undefined || attemptAdapter.awaitAbortedPhaseCleanup === true, liveTokenThreshold: phaseTokenThreshold(), liveCeilingThreshold: phaseCeilingThresholdOf },
+          { awaitAbortedResult: recovery !== undefined || attemptAdapter.awaitAbortedPhaseCleanup === true, liveTokenThreshold: phaseTokenThreshold(), liveCeiling: phaseCeiling() },
         );
       } catch (error) {
         if (error instanceof PhaseExecutionError) {
@@ -2587,11 +2584,11 @@ export async function runLoopFromState(
         await flushStartedCapture();
         if(recovery)await assertSavedResultUnmodified(runDir,worktreePath,recovery,state);
         await guardedWriteArtifacts(() => writeCompletedAttemptArtifacts(runDir, attempt, plan, completedExecution));
-        const verifyCeiling = verifyOutcome.budgetStop?.liveCeiling === true;
+        const verifyCeiling = verifyOutcome.budgetStop?.liveCeiling;
         state = await persistTerminalState(
           runDir,
           writeOwnedRunState,
-          verifyCeiling ? await ceilingStopState(liveCeilingStopOf("verify", "mid-call"), "verify") : state,
+          verifyCeiling ? await ceilingStopState(liveCeilingStopOf(verifyCeiling, "verify", "mid-call"), "verify") : state,
           "exhausted",
           verifyCeiling ? LIVE_CEILING_STOP_REASON : hasBudgetExceeded(state) ? BUDGET_EXHAUSTED_REASON : getPhaseTimeoutReason("verify", verifyTimeoutMs),
         );
