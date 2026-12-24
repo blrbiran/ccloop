@@ -42,7 +42,7 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 
 ## 当前状态
 
-> **Orca 滚动说明（就地替换，不累加；最近一次：2026-12-24 会话 `3cfef477`）：** 本仓代码已全部进 Orca 的 pin（以 Orca `package-lock.json` 为准）；2026-12-24 第三批本仓没有改动。pin 里最近两笔：实时上限停止时，记录写当时据以停止的上限；提示词不再向 agent 要 `undo`。按人的水位写 `.git/orca/checkpoints/`（不提交）；有 `node_modules` 软链时明确暂存文件。配对 E2E 在本仓的 `git clone --local` 副本检出 pin，用 Node 22 构建，`ORCA_CCLOOP_BIN` 指向 `dist/cli.js` 的真实路径。Orca 从 `ccloop/test-outcomes` 读失败身份。旧轮看提交历史。
+> **Orca 滚动说明（就地替换，不累加；最近一次：2026-12-24 会话 `3cfef477`）：** 本仓代码已全部进 Orca 的 pin（以 Orca `package-lock.json` 为准）；2026-12-24 第三、四批本仓都没有改动。pin 里最近两笔：实时上限停止时，记录写当时据以停止的上限；提示词不再向 agent 要 `undo`。按人的水位写 `.git/orca/checkpoints/`（不提交）；有 `node_modules` 软链时明确暂存文件。配对 E2E 在本仓的 `git clone --local` 副本检出 pin，用 Node 22 构建，`ORCA_CCLOOP_BIN` 指向 `dist/cli.js` 的真实路径。Orca 从 `ccloop/test-outcomes` 读失败身份。旧轮看提交历史。
 
 ### 最新（2026-12-11，Orca 会话 `cf39e14b`）—— #644：handoff 后继续观察源目录；单次调用与 loop 共用失权和封存规则
 
