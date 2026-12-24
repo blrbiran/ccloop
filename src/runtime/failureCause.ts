@@ -66,10 +66,13 @@ export function causeDetail(text: string): string {
 // Spec §3 codex table. The first row is the only one with real samples (orca_archived_files/recommendations-{1,2}); the
 // rest are codex-cli 0.163.0's own format strings, read statically from the binary.
 const CODEX_ROWS: ReadonlyArray<[RegExp, FailureCauseV1]> = [
-  [/\blast status: 429\b/, "rate-limited"],
-  [/\blast status: (401|403)\b/, "auth"],
-  [/\blast status: 402\b/, "quota"],
-  [/\blast status: 5\d\d\b/, "provider-5xx"],
+  [/\blast status: 429\b/, "rate-limited"], // a 429 is only stated once codex's own retries ran out (rateLimit.ts reads the same)
+  // codex states any other status two ways, `last status: 503` once its own retries ran out and `unexpected status 503 ...: <body>`
+  // for the answer itself; each row reads both. Real sample of the second (Orca live run 2026-12-25, codex-cli 0.176.1,
+  // through a proxy): `unexpected status 503 Service Unavailable: <!doctype html>...`. It was `unknown`, so never retried.
+  [/\b(?:last status:|unexpected status) (401|403)\b/, "auth"],
+  [/\b(?:last status:|unexpected status) 402\b/, "quota"],
+  [/\b(?:last status:|unexpected status) 5\d\d\b/, "provider-5xx"],
   [/ve hit your usage limit/, "quota"],
   [/Quota exceeded\. Check your plan and billing details/, "quota"],
   [/Selected model is at capacity/, "provider-5xx"],

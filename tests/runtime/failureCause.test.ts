@@ -31,6 +31,11 @@ describe("test 1: classifier sample sets", () => {
     ["exceeded retry limit, last status: 403 Forbidden", "auth"],
     ["exceeded retry limit, last status: 402 Payment Required", "quota"],
     ["exceeded retry limit, last status: 503 Service Unavailable", "provider-5xx"],
+    // The status codex states for the answer itself (real 503: Orca live run 2026-12-25).
+    // mutation: read `last status:` alone -> unknown, red.
+    ["unexpected status 503 Service Unavailable: <!doctype html>\n<html>", "provider-5xx"],
+    ["unexpected status 401 Unauthorized: {}", "auth"],
+    ["unexpected status 402 Payment Required: {}", "quota"],
     ["You've hit your usage limit. Upgrade to Pro", "quota"],
     ["Quota exceeded. Check your plan and billing details.", "quota"],
     ["Selected model is at capacity. Please try a different model.", "provider-5xx"],
