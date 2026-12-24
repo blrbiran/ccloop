@@ -65,7 +65,7 @@ describe("the executor prompt asks for graded decisions (spec §4.2)", () => {
     expect(what).toContain("a question you would have stopped to ask the human in an interactive session");
     expect(what).toContain("a direction, architecture or interface choice or change");
     expect(what).toContain("Do not stop to ask: choose, continue, and report it.");
-    for (const field of ["question", "chose", "alternatives", "option", "why_not", "because", "undo", "how", "cost", "blast_radius", "scope", "kind", "importance"]) expect(what).toContain(`"${field}"`);
+    for (const field of ["question", "chose", "alternatives", "option", "why_not", "because", "scope", "kind", "importance"]) expect(what).toContain(`"${field}"`);
   });
 
   it("grades them major or minor, asks for few, and allows none (omit or []) without mentioning null", () => {
@@ -84,21 +84,13 @@ describe("the executor prompt asks for graded decisions (spec §4.2)", () => {
     expect(values).not.toContain("reconcile");
   });
 
-  it("says what undo.how names and that git revert is not to be relied on", () => {
-    const [, , , undo] = added(buildExecutorPrompt(context));
-    expect(undo).toContain("undo.how names what to change back");
-    expect(undo).toContain("git revert only fits right after the change lands, so do not rely on it");
-  });
-
-  // Orca tester issue 138 (Orca session 3cfc2e73, batch D6): Orca's tier-0 gate accepts an undo.how only with a command or a
-  // named file/field (Orca src/ledger/undoExecutable.ts); an agent that changed nothing wrote "Nothing to undo", the gate
-  // downgraded it, and the group stopped on a decision the person could not approve as written. The undo of a
-  // change-nothing decision is the change it declined, named by file, and the example has to have that shape too.
-  it("says the undo of a change-nothing or declined-change decision names the declined change by file, not 'nothing to undo'", () => {
-    const [, , , undo] = added(buildExecutorPrompt(context));
-    expect(undo).toContain("When you chose to change nothing or declined a change, undo.how names that declined change concretely, with its file path or field");
-    expect(undo).toContain("(for example: if needed, add boundary assertions to test/math.test.js)");
-    expect(undo).toContain('not "nothing to undo"');
+  // Ruling: the person, 2026-12-24 (Orca session 0bf4bcd6): the undo of landed work is Orca's, written from how it landed
+  // (Orca spec 2026-12-23-landed-undo-and-shared-criteria), so the agent is not asked for one. What only the agent knows is
+  // an effect a revert leaves in place. Replaces the two criteria on what undo.how names (Orca tester issue 138).
+  it("asks for no undo, and for an effect a revert would not take back in because", () => {
+    const lines = added(buildExecutorPrompt(context));
+    expect(lines.join("\n")).not.toMatch(/undo|blast_radius/);
+    expect(lines[3]).toBe("When reverting the commit would not take a decision's effect back (a migration already run, a message sent), say so in because.");
   });
 
   it("asks for debug only when the task's goal asks for it, with its shape", () => {

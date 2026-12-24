@@ -56,8 +56,7 @@ it("sends decisions and debug required and nullable in every one of the 2x2 stri
       const [decisions, noDecisions] = part.properties.decisions.anyOf;
       expect(noDecisions).toEqual({ type: "null" });
       expect(decisions.type).toBe("array");
-      expect(Object.keys(decisions.items.properties)).toEqual(["question", "chose", "alternatives", "because", "undo", "scope", "kind", "importance"]);
-      expect(Object.keys(decisions.items.properties.undo.properties)).toEqual(["how", "cost", "blast_radius"]);
+      expect(Object.keys(decisions.items.properties)).toEqual(["question", "chose", "alternatives", "because", "scope", "kind", "importance"]);
       expect(Object.keys(decisions.items.properties.alternatives.items.properties)).toEqual(["option", "why_not"]);
       const [debug, noDebug] = part.properties.debug.anyOf;
       expect(noDebug).toEqual({ type: "null" });

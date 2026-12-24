@@ -53,8 +53,7 @@ export function phaseJsonSchema(phase: CodexPhase): Record<string, unknown> {
  * saved-result recovery compares archives against.
  */
 const nullable = (schema: Record<string, unknown>) => ({anyOf:[schema,{type:"null"}]});
-const decisionItem = object({question:string,chose:string,alternatives:{type:"array",items:object({option:string,why_not:string})},because:string,
-  undo:object({how:string,cost:string,blast_radius:string}),scope:string,kind:string,importance:string});
+const decisionItem = object({question:string,chose:string,alternatives:{type:"array",items:object({option:string,why_not:string})},because:string,scope:string,kind:string,importance:string});
 const reported = {
   decisions:nullable({type:"array",items:decisionItem}),
   debug:nullable(object({choseInstead:nullable(string),reproTests:nullable(array),reproCommand:nullable(string),
