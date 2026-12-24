@@ -6,6 +6,7 @@ import {join,resolve} from "node:path";
 import {savedRecoveryFixture} from "./savedRecoveryFixture.js";
 import {sealCodex,writeAgentsTable} from "./agentsFixture.js";
 import {readUsageEvents} from "../../src/control/usage.js";
+import {loadScaledMs} from "../helpers/loadScale.js";
 const exec=promisify(execFile);
 async function nativeWorld(extraEnv:Record<string,string>={}){
  const f=await savedRecoveryFixture(),fake=join(f.root,'verifier.mjs'),calls=join(f.root,'provider-calls'),checks=join(f.root,'checks');
@@ -35,7 +36,7 @@ it('built CLI accepts a private package, runs only verification, records new act
  const f=await nativeWorld();try{
   const accepted=await f.rpc('accept',f.input);expect(accepted.code,accepted.stderr).toBe(0);
   let result:any;
-  for(let i=0;i<100;i++){
+  for(const until=Date.now()+loadScaledMs(12_000);Date.now()<until;){
    const r=await f.rpc('collect',{input:f.input,afterSeq:0});expect(r.code,r.stderr).toBe(0);result=JSON.parse(r.stdout);
    if(result.terminal)break;await new Promise(r=>setTimeout(r,50));
   }
@@ -47,13 +48,13 @@ it('built CLI accepts a private package, runs only verification, records new act
   expect(Object.hasOwn(result.terminal,'savedResult')).toBe(false);
   const replay=await f.rpc('accept',f.input);expect(replay.code,replay.stderr).toBe(0);expect(await readFile(f.calls,'utf8')).toBe('verify\n');
  }finally{await rm(f.root,{recursive:true,force:true});}
-},30000);
+},loadScaledMs(30_000));
 
 import {runLoopFromState} from "../../src/controller/runLoop.js";
 import {getDescriptor} from "../../src/agents/registry.js";
 import {parseMaterializedAgentConfig} from "../../src/agents/materialize.js";
 import {mkdtemp,stat} from "node:fs/promises";
-async function waitFile(path:string):Promise<void>{for(let i=0;i<300;i++){try{await stat(path);return;}catch(error){if((error as NodeJS.ErrnoException).code!=="ENOENT")throw error;}await new Promise(r=>setTimeout(r,25));}throw Error(`marker did not appear: ${path}`);}
+async function waitFile(path:string):Promise<void>{for(const until=Date.now()+loadScaledMs(7_500);Date.now()<until;){try{await stat(path);return;}catch(error){if((error as NodeJS.ErrnoException).code!=="ENOENT")throw error;}await new Promise(r=>setTimeout(r,25));}throw Error(`marker did not appear: ${path}`);}
 it.each(["before-entry","entry-fsynced","verifier-returned","usage-settled","output-fsynced","result-fsynced","terminal-fsynced"])("native crash at %s preserves mode, entry and result fences",async point=>{
  const root=await mkdtemp('/private/tmp/t6-crash-'),marker=join(root,'crashed');
  const f=await nativeWorld({NODE_ENV:'test',CCLOOP_CONTROL_TEST_CRASH_POINT:`saved-result-${point}`,CCLOOP_CONTROL_TEST_CRASH_MARKER:marker});
@@ -75,7 +76,7 @@ it.each(["before-entry","entry-fsynced","verifier-returned","usage-settled","out
    else {expect(resumed.status).toBe('blocked_waiting_human');expect(resumed.stopReason).toBe('saved-result-verification-interrupted');expect(resumed.budgetSnapshot.tokenRemainingStatus).toBe(['usage-settled','output-fsynced'].includes(point)?'known':'unknown');}
   }
  }finally{vi.unstubAllEnvs();if(pid)try{process.kill(pid,'SIGKILL');}catch{}await rm(f.root,{recursive:true,force:true});await rm(root,{recursive:true,force:true});}
-},30000);
+},loadScaledMs(30_000));
 
 it.each(['before-entry','entry-fsynced','usage-settled','result-fsynced','revoked-result'])('explicit mechanical settlement at %s stops a dead claimed worker without rerunning checks or providers',async point=>{
  const root=await mkdtemp('/private/tmp/t6-settle-'),marker=join(root,'crashed');
@@ -101,7 +102,7 @@ it.each(['before-entry','entry-fsynced','usage-settled','result-fsynced','revoke
   const events=await readUsageEvents(f.sourceDir),replay=await f.rpc('settle-saved-result',{input:f.input});expect(replay.code,replay.stderr).toBe(0);expect(JSON.parse(replay.stdout)).toEqual(value);expect(await readUsageEvents(f.sourceDir)).toEqual(events);
   expect(await readFile(f.calls,'utf8').catch(()=>'')).toBe(calls);expect(await readFile(f.checks,'utf8').catch(()=>'')).toBe(checks);
  }finally{if(pid)try{process.kill(pid,'SIGKILL');}catch{}await rm(f.root,{recursive:true,force:true});await rm(root,{recursive:true,force:true});}
-},30000);
+},loadScaledMs(30_000));
 
 import {canonicalJson,type ArtifactRefV1} from '../../src/control/protocol.js';
 import {readSavedResultEligibility} from '../../src/control/savedResultRecovery.js';
@@ -148,11 +149,11 @@ it.each(['before-entry','usage-settled'])('admits an explicit successor after %s
   }
   next.admission.predecessor.record=recordRef;await next.seal();
   const second=await next.rpc('accept',next.input);expect(second.code,second.stderr).toBe(0);
-  let result:any;for(let i=0;i<100;i++){const r=await next.rpc('collect',{input:next.input,afterSeq:0});expect(r.code,r.stderr).toBe(0);result=JSON.parse(r.stdout);if(result.terminal)break;await new Promise(r=>setTimeout(r,50));}
+  let result:any;for(const until=Date.now()+loadScaledMs(12_000);Date.now()<until;){const r=await next.rpc('collect',{input:next.input,afterSeq:0});expect(r.code,r.stderr).toBe(0);result=JSON.parse(r.stdout);if(result.terminal)break;await new Promise(r=>setTimeout(r,50));}
   expect(result.terminal?.status,JSON.stringify(result)).toBe('succeeded');expect(await readFile(next.calls,'utf8')).toBe('verify\n');
   expect((await readUsageEvents(next.sourceDir)).filter(e=>e.bucket==='work').at(-1)?.cumulative).toMatchObject({tokens:15,attempts:1,sessions:1});expect(funding.inheritedUsage.tokens).toBe(crashPoint==='before-entry'?1000:1015);expect(funding.inheritedUsage.attempts).toBe(3);
  }finally{if(pid)try{process.kill(pid,'SIGKILL');}catch{}await rm(f.root,{recursive:true,force:true});await rm(next.root,{recursive:true,force:true});await rm(root,{recursive:true,force:true});}
-},30000);
+},loadScaledMs(30_000));
 
 it('reaps the real isolated validation child group after its controller dies',async()=>{
  const root=await mkdtemp('/private/tmp/t6-reap-'),runDir=join(root,'run'),marker=join(root,'child-running'),script=join(root,'controller.mjs');
@@ -169,7 +170,7 @@ it('reaps the real isolated validation child group after its controller dies',as
   expect(result).toEqual({ok:true,reaped:1});expect(()=>process.kill(-pgid!,0)).toThrow();
   expect(await readFile(join(runDir,'events.jsonl'),'utf8')).toContain('verify-check');
  }finally{owner.kill('SIGKILL');if(pgid)try{process.kill(-pgid,'SIGKILL');}catch{}await closed;await rm(root,{recursive:true,force:true});}
-},30000);
+},loadScaledMs(30_000));
 
 it.each(['before-entry','entry-fsynced'])('missing lifecycle markers after %s cannot authorize replay or known zero usage',async point=>{
  const root=await mkdtemp('/private/tmp/t6-marker-'),marker=join(root,'crashed');
@@ -186,7 +187,7 @@ it.each(['before-entry','entry-fsynced'])('missing lifecycle markers after %s ca
   expect(value.settlement).toMatchObject({disposition:'terminal',usageStatus:'unknown'});
   expect(await readFile(f.calls,'utf8').catch(()=>'')).toBe('');expect(await readFile(f.checks,'utf8').catch(()=>'')).toBe('');
  }finally{if(pid)try{process.kill(pid,'SIGKILL');}catch{}await rm(f.root,{recursive:true,force:true});await rm(root,{recursive:true,force:true});}
-},30000);
+},loadScaledMs(30_000));
 
 it('owner death before validation command release cannot run an empty shell, and a released one reads no profile',async()=>{
  const root=await mkdtemp('/private/tmp/t6-eof-'),home=join(root,'home'),runDir=join(root,'run'),ready=join(root,'registered'),profileMarker=join(root,'profile-ran'),commandMarker=join(root,'command-ran'),script=join(root,'controller.mjs');
@@ -199,7 +200,7 @@ it('owner death before validation command release cannot run an empty shell, and
  const {spawn}=await import('node:child_process'),owner=spawn(process.execPath,[script],{env:{...process.env,HOME:home},stdio:'ignore'});const closed=new Promise<void>(resolve=>owner.once('close',()=>resolve()));let pgid:number|undefined;
  try{
   await waitFile(ready);pgid=JSON.parse(await readFile(join(runDir,'saved-result-checks/0/process.json'),'utf8')).pgid;owner.kill('SIGKILL');await closed;
-  let gone=false;for(let i=0;i<300;i++){try{process.kill(-pgid!,0);}catch{gone=true;break;}await new Promise(r=>setTimeout(r,10));}expect(gone).toBe(true);
+  let gone=false;for(const until=Date.now()+loadScaledMs(3_000);Date.now()<until;){try{process.kill(-pgid!,0);}catch{gone=true;break;}await new Promise(r=>setTimeout(r,10));}expect(gone).toBe(true);
   await expect(readFile(profileMarker)).rejects.toMatchObject({code:'ENOENT'});await expect(readFile(commandMarker)).rejects.toMatchObject({code:'ENOENT'});
   // Authored whitespace is still an explicitly released shell command; no trim-based reinterpretation. No login profile
   // runs (Orca spec 2026-12-24-checks-decide §2 P4): it would reorder the PATH the check is meant to see.
@@ -207,7 +208,7 @@ it('owner death before validation command release cannot run an empty shell, and
   await exec(process.execPath,[script],{env:{...process.env,HOME:home}});expect(await readFile(commandMarker,'utf8')).toBe('ran');
   await expect(readFile(profileMarker)).rejects.toMatchObject({code:'ENOENT'});
  }finally{owner.kill('SIGKILL');if(pgid)try{process.kill(-pgid,'SIGKILL');}catch{}await closed;await rm(root,{recursive:true,force:true});}
-},15000);
+},loadScaledMs(15_000));
 
 it('does not reuse terminal-fsynced approval for a candidate changed before harvest',async()=>{
  const root=await mkdtemp('/private/tmp/t6-terminal-edit-'),marker=join(root,'crashed');
@@ -228,11 +229,11 @@ it('does not reuse terminal-fsynced approval for a candidate changed before harv
   expect(await readFile(f.calls,'utf8')).toBe('verify\n');expect(await readFile(f.checks,'utf8')).toBe('check\n');
   expect((await readUsageEvents(f.sourceDir)).filter(e=>e.bucket==='work').map(e=>e.cumulative?.tokens)).toEqual([0,15]);
  }finally{if(pid)try{process.kill(pid,'SIGKILL');}catch{}await rm(f.root,{recursive:true,force:true});await rm(root,{recursive:true,force:true});}
-},30000);
+},loadScaledMs(30_000));
 
 async function completedNative(f:Awaited<ReturnType<typeof nativeWorld>>):Promise<void>{
  const accepted=await f.rpc('accept',f.input);expect(accepted.code,accepted.stderr).toBe(0);
- for(let i=0;i<300;i++){
+ for(const until=Date.now()+loadScaledMs(7_500);Date.now()<until;){
   const record=JSON.parse(await readFile(join(f.sourceDir,'control/accepted.json'),'utf8'));
   if(record.launch==='sealed'){try{process.kill(record.worker.pid,0);}catch{return;}}
   await new Promise(r=>setTimeout(r,25));
@@ -252,7 +253,7 @@ it.each(['missing-publication','dirty-materialization','symlink-materialization'
   expect(state.stopReason).toBe(kind==='missing-publication'?'saved-result-publication-unavailable':'saved-result-modified-during-verification');expect(state.status).not.toBe('succeeded');
   expect(await readFile(f.calls,'utf8')).toBe('verify\n');expect((await readUsageEvents(f.sourceDir)).filter(e=>e.bucket==='work').map(e=>e.cumulative?.tokens)).toEqual([0,15]);
  }finally{await rm(f.root,{recursive:true,force:true});}
-},30000);
+},loadScaledMs(30_000));
 it('never publishes a success whose ordinary result repository was poisoned outside the candidate',async()=>{
  const f=await nativeWorld({CCLOOP_RECOVERY_POISON_REPO:'1'});try{
   await completedNative(f);
@@ -261,7 +262,7 @@ it('never publishes a success whose ordinary result repository was poisoned outs
   const settled=await f.rpc('settle-saved-result',{input:f.input});expect(settled.code,settled.stderr).toBe(0);expect(JSON.parse(settled.stdout).settlement).toMatchObject({disposition:'terminal',usageStatus:'known'});
   expect(await readFile(f.calls,'utf8')).toBe('verify\n');
  }finally{await rm(f.root,{recursive:true,force:true});}
-},30000);
+},loadScaledMs(30_000));
 
 it.each(['wrong-parent','changed-tree'])('refuses a cleaned terminal with %s publication even when the ref exists',async kind=>{
  const f=await nativeWorld();try{
@@ -277,4 +278,4 @@ it.each(['wrong-parent','changed-tree'])('refuses a cleaned terminal with %s pub
   expect(JSON.parse(Buffer.from(JSON.parse(response.stdout).base64,'base64').toString())).toMatchObject({status:'failed',stopReason:'saved-result-publication-unavailable'});
   expect(await readFile(f.calls,'utf8')).toBe('verify\n');expect((await readUsageEvents(f.sourceDir)).filter(e=>e.bucket==='work').map(e=>e.cumulative?.tokens)).toEqual([0,15]);
  }finally{await rm(f.root,{recursive:true,force:true});}
-},30000);
+},loadScaledMs(30_000));
