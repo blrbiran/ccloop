@@ -42,7 +42,12 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 
 ## 当前状态
 
-> **Orca 滚动说明（就地替换，不累加；最近一次：2026-12-24 会话 `59935efd`）：** 本仓代码已全部进 Orca 的 pin（以 Orca `package-lock.json` 为准）。最近一笔 `feat(setup): setup only prepares, and the checks decide`（测试者 #805/#807；依据在 Orca 仓 `docs/superpowers/specs/2026-12-24-checks-decide-design.md`）：准备命令全部跑，失败的告诉 agent，尝试继续；它们留下的、Git 看得见的改动会被还原（`ccloop/setup-tree`，Orca 也用它）；准备失败后必查命令红了，证据里写 `setup command failed: `（Orca 靠这个前缀识别，不要改）；只有工作树还原不了才以 `setup-failed` 结束。检查和准备一律 `sh -c`，不再经登录 shell；codex 各阶段带 `allow_login_shell=false`。**门的诚实边界**：那次整套门 19 条红，修完后只单独重跑这些文件通过，没有第二次整套全绿。按人的水位写 `.git/orca/checkpoints/`（不提交）；有 `node_modules` 软链时明确暂存文件。配对 E2E 在本仓的 `git clone --local` 副本检出 pin，用 Node 22 构建，`ORCA_CCLOOP_BIN` 指向 `dist/cli.js` 的真实路径。Orca 从 `ccloop/test-outcomes` 读失败身份。旧轮看提交历史。
+> **Orca 滚动说明（就地替换，不累加；最近一次：2026-12-25 会话 `83785f19`）：** 本仓代码已全部进 Orca 的 pin（以 Orca `package-lock.json` 为准）。
+> - **准备与检查**（主题行 `feat(setup): setup only prepares, and the checks decide`；依据在 Orca 仓 `2026-12-24-checks-decide-design.md`）：准备命令全部跑，失败的告诉 agent，尝试继续；它们留下的、Git 看得见的改动会被还原（`ccloop/setup-tree`，Orca 也用它）；准备失败后必查命令红了，证据里写 `setup command failed: `（Orca 靠这个前缀识别，不要改）；只有工作树还原不了才以 `setup-failed` 结束。检查和准备一律 `sh -c`；codex 各阶段带 `allow_login_shell=false`。
+> - **交接撞上准备命令刚启动**（`fix(setup): a handoff that kills a setup command before its process is identified…`）：以前被记成「准备命令失败」，尝试会越过交接继续跑；现在算交接。同形状的 `saved-result-check-process-identity-unavailable`（`verifySavedResult.ts`）没见红过，没动。
+> - **codex 的 `unexpected status 5xx/401/402/403`** 与 `last status …` 归同一原因，5xx 会原地重试；429 仍由 `rateLimit.ts` 自己的窄定义管。
+> - **测试时限**：默认 20 秒，按机器负载放大（`tests/setup/loadScaledTimeout.ts`），与 Orca 同一做法。最后一次门 exit 0：326 文件、3,242 过、2 跳（`storageFormat` 的配对用例，要另设环境变量）、负载 24–55。之前两次各有 1 条意外红，一条是判据只数调用次数，一条就是上面的交接竞态，都已修。
+> - 按人的水位写 `.git/orca/checkpoints/`（不提交）；有 `node_modules` 软链时明确暂存文件。配对 E2E 在本仓的 `git clone --local` 副本检出 pin，用 Node 22 构建，`ORCA_CCLOOP_BIN` 指向 `dist/cli.js` 的真实路径。Orca 从 `ccloop/test-outcomes` 读失败身份。旧轮看提交历史。
 
 ### 最新（2026-12-11，Orca 会话 `cf39e14b`）—— #644：handoff 后继续观察源目录；单次调用与 loop 共用失权和封存规则
 
@@ -267,7 +272,7 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 
 # 📌 Orca 那条线（单节滚动 —— 每轮就地更新、不新增 Orca 章节）
 
-- **Orca（2026-12-24，会话 `59935efd`）**：本仓改了一笔（准备命令只准备、检查说了算，内容见「当前状态」的滚动说明），Orca 已 repin，没有攒着等下次 repin 的改动。repin 后付费真跑一次：准备命令是必然失败的 `pip install -e .`，检查不需要它，任务照样落地（claude haiku，347,378 token，自报 0.21 美元）。没有付费走到的：codex 新加的 `allow_login_shell=false`、上限停止那一笔。Orca 的测试改动由一次单次调用的评审读，本仓的单次调用形状没动。
+- **Orca（2026-12-25，会话 `83785f19`）**：本仓改动见「当前状态」的滚动说明，Orca 已 repin，没有攒着的改动。付费真跑（隔离目录，只记工具报数）：准备命令必然失败而检查不需要它——claude haiku、codex 0.176.1（159,932 token）、omp（39,575 token）都落地；准备失败且检查也红——claude haiku（295,738 token，0.149 美元）停下等人、没有落地、没有再付第二次。codex 带着 `allow_login_shell=false` 真跑过了；上限停止那一笔由 Orca 的真实评审撞到过一次。
 - **仍属本仓而未做**：普通 required check 的取消（Orca #764）；旧实测只证 saved-result 中止后样例 PID 无活进程。#777 的评审拆半依赖本仓把输出截断报成 `codex-exit-error`＋固定 detail；omp 没有原因，故不拆。
 - **Orca #644（2026-12-08 第二至四轮，会话 `fe168f21`、`35a11b41`、`de02cde1`）**：本仓**产品零改动、未 repin**（pin 仍 `81ab130`）。第三轮同样未动本仓：D（减 `writeRunState` 整份重写次数）按下述数字排在 Orca 读路径与 SyncSkill 之后，未开工。**#654/#655 的 writer 切换已被实测裁定为「不切」**，取代上一轮「排在 Orca 之后、要人裁」的排序结论——理由不是排期，是**数字**：Orca `docs/research/2026-12-08-ccloop-write-cost-at-equal-durability.mjs`（Node v24.22.3）在**同等耐久**下量到本仓今天的两条写路径 `writeFile+rename`（`writeRunState`，无 fsync）p50 0.20–0.27 ms、`appendEvent` 0.04–0.05 ms；SQLite 单事件事务 DELETE+NORMAL 0.37–0.39 ms、WAL+FULL 0.09–0.10 ms。原先引用的「SQLite 0.14 ms vs 文件 22–27 ms」是**含 fsync 的提交对从不 fsync 的写**（`src/persistence/fileStore.ts` 自己注明零 fsync），所以它不是提速证据。若要做，顺序是先减 `writeRunState` 的整份重写次数（**6 个调用点，全部经 `controller/ownedRunStateWriter.ts`**），再谈耐久契约（那是另一个决定、另一套测量与判据）。`storageFormat` 读取器（`src/control/store.ts`）保留为将来那道缝，**不启用**。Orca 侧本轮其余：membership 索引已**默认开**（Orca `f9aa8361`，以已部署发行 944fc9a9 为回退目标的 macOS＋Linux 演练为据）、第四轮 open 增量＋Web 切换与 A0' 一起发版、真面板已换新版（本仓不受影响），S5 旧 round 已退役（净 −3,618 行），详见 Orca handoff §3.最新。
 
