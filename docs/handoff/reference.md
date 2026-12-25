@@ -121,7 +121,7 @@
 - `feat(context): collect reports contextUsage only when the envelope asks (Orca #644 round eight)`：只有 envelope 带 `work.contextUsage: "v1"` 时 collect 才返回 `contextUsage`，不带时字节不变。
 - `fix(context): create run/context-usage at call start, never on a write (Orca #644 round eight)`＋`test(context): a late write never recreates a removed run directory (Orca #644 round eight)`：目录在调用开始时建；迟到的写入不会把已删的 run 目录建回来。
 - `test(context): the TS writer keeps a call's peak across a smaller reading (Orca #644 round eight)`：同一次调用里读数变小时保留峰值。
-- `feat(agents): report contextObservation realtime for loop phases (Orca #644 round eight, K3)`：三个 agent 的 capability 在 loop 阶段报 `contextObservation: "realtime"`。判据改写待人确认，见 §17。
+- `feat(agents): report contextObservation realtime for loop phases (Orca #644 round eight, K3)`：三个 agent 的 capability 在 loop 阶段报 `contextObservation: "realtime"`。判据改写已由人点名追认，见 §17。
 
 ### 实时上限与软停
 
@@ -163,7 +163,7 @@
 - **行为**：七个 ceiling 出口（attempt 前边界、plan 中途、execute 前边界、execute 中途无结果、partial execute 结果、完整 execute 结果／verify 前边界、verify 中途）在「可续跑」时仍以 `exhausted`＋`LIVE_CEILING_STOP_REASON`＋`liveCeilingStop` 结束，但 handoff packet 带 `allowanceContinuation {nextPhase, plan, execution, verification, state, usage}`（与 allowance park 同形），中途打断写事件 `ceiling_interrupted`（`<phase> in attempt N`），`enteredPhaseFiles` 去掉该阶段的文件 ⇒ candidate `missing:[]`。**partial 的 execute 结果 ⇒ `nextPhase:"execute"`**（`savedExecutionSchema` 不收 `completionStatus`），只有完整结果才到 verify；runner 造的可续跑 partial 现在以 `exhausted` 而不是 `failed` 结束（`failureCause` 不变）。
 - **可续跑** = 非 recovery、protocol 4 带 `tokenPolicy`、单目录、`cause !== "task-cap"`、用量已知、`attemptsUsed ≥ 1`、`timeRemainingMs > 0`、无 handoff 请求；否则与改前逐字节相同。
 - **续跑读者**（`materialize.ts` `savedCeilingStateSchema`）：无 `waitingCause`、`status:"exhausted"`；`tokenBudgetRemaining` 用真值（整数或 null，`known|unlimited`）；`attemptsRemaining ≥ 0`；`plan` 无 verification 只在 `{phase:"plan",at:"mid-call"}` 且 attempt 1。续跑提示：中途打断的阶段经 live-note 通道带 `CEILING_RESUME_NOTE`。
-- **attempt 不多扣（人当轮「有问题先按你的建议执行」下的控制器裁定，待人审）**：后继的 `inheritedUsage.attempts` 少继承一次，续跑以普通 1-attempt 授予跑同一个 attempt；`resumesAttempt` 在 `{phase:"plan",at:"boundary"}` 时为 0（那是新 attempt）。Orca 侧对应实现见 Orca handoff。
+- **attempt 不多扣（控制器裁定，人 2026-12-25 点名追认）**：后继的 `inheritedUsage.attempts` 少继承一次，续跑以普通 1-attempt 授予跑同一个 attempt；`resumesAttempt` 在 `{phase:"plan",at:"boundary"}` 时为 0（那是新 attempt）。Orca 侧对应实现见 Orca handoff。
 - 判据：`tests/controller/ceilingContinuation.test.ts`、`tests/control/ceilingContinuationWorker.test.ts`。
 - **登记未修**：plan 在最后一个 attempt（N ≥ 2）中途被打断没有会被其变异打红的判据；从一次拒绝续来的 run 在 attempt 1 的 plan 中途被打断时只带继承的 `recentFailures`、不带证据原文；真 codex 付费验收见 Orca handoff。
 
@@ -220,7 +220,7 @@
 - Orca 现场看到 34 个孤儿 `worker.js`（ppid 1，各 0.5–0.8% CPU，最老 6 天），全部来自本仓 `tests/control/taskResultFixture.ts` 的 `/private/tmp/results-task2-*`，且 source 目录都已删除。 原因是测试跑的**过期 dist** 不含 2026-12-08 的修复，所以 `npm test` 现在先 build。
 - `fix(control): a failed worker stops its handoff-request watcher and exits (Orca #644)`：run 抛错后 watcher 不停、worker 永不退出（实测 8 个泄漏 worker 活了 5 天）。判据 `tests/control/workerExitOnFailure.test.ts`（真进程）。
 - `perf(control): a run's three steady file polls wait 250 ms, not 20/50/50 (Orca #644)`＋`test(control): a run's steady polls do not spin`：`src/control/steadyPoll.ts` 一个常量管 worker watcher／live ceiling／codex live usage；活 worker 空等 1.65% → 0.15% CPU（`docs/research/2026-12-08-worker-idle-cpu.mts`、`…-poller-cpu.mts`）。
-- 泄露的边界：`savedResultRecovery.native.test.ts` 的 finally 只杀已记 pid，靠 worker 自退＋守卫兜底；`worker-claimed` crash point 时 watcher 未启动，只能靠守卫；ENOTEMPTY / "worker did not seal" 是既有问题，未查。
+- 泄露的边界：`savedResultRecovery.native.test.ts` 的 finally 只杀已记 pid，靠 worker 自退＋守卫兜底；`worker-claimed` crash point 时 watcher 未启动，只能靠守卫。*** 更正（2026-12-25，会话 `c0a392e9`）：ENOTEMPTY / "worker did not seal" 查过了，收尾现在先停本用例的 worker 和校验检查再删目录，通过的用例以 `finish()` 收尾、留下活进程就失败；没被认领的启动会当场报出来。原因是注入证出来的，没有自然发生的样本。***
 - `fix(ownership): a dead, unreaped group answering kill(-pgid, 0) with EPERM is gone when ps lists no live member`：新 `src/ownership/probeProcessGroup.ts`——ESRCH＝没了；EPERM 只有在 `ps -A -o pgid=,stat=` 列不出该组的非僵尸成员时才算没了；ps 列出活成员（pgid 被他人复用、setuid 程序）或 ps 答不上来，一律仍是错误（绝不把活组判没）。改用它的有 `exhaustedCompletion.ts`、`executionFormatFailure.ts`、`ompWithoutFinal.ts`、`reapRunProcesses.ts`、`stopProof.ts`；**`fileStore.ts` 的锁持有者 pid 探针不改**（人裁 83/86/106/132：EPERM 是「未知、未死」，误判会删锁）。扫描判据保证 `src` 里没有绕过 helper 的 `kill(-x, 0)`。
 - macOS 上进程组成员已死未回收时 `kill(-pgid)` 返回 EPERM，两个 runner 的 kill 辅助函数现把 EPERM 也当「已没了」，不再把已定的 stalled／timeout／aborted 改写成 `io-error`。
 - 同一机制的 `verifySavedResult`「r1 command interruption」是真缺陷，已修（主题行 `fix(recovery): a saved-result check's group answering kill() with EPERM is gone, not a failed check`）。
@@ -228,7 +228,7 @@
 - #273 复审修复（candidate 写后死掉也报 `worker`、`settle-lost-worker` 处理已封存未证停、**worker 写下的 candidate 永远保留为结果**、`ps lstart` 按 UTC、settle 重跑补记未知用量）。这些可逆决定人已「同意」（Orca 会话 `c8b75eac`）。
 - **#223 stop-proof 去重**（主题行 `fix(control): the same stopped execution set keeps one stop-proof artifact`）：`proveStopped` 仍每次两轮真实探测；证据字节去掉 `probedAt`、只含稳定身份（executionId、generation、graceMs、注册进程含 `registeredAt`）⇒ 同一停机状态同一内容地址；已存在且哈希已验证则不替换（`atomicCreatePrivateFile` 的 `link()`，目录 mtime 不变，避免 Orca 并行归档判 `changed:control/evidence`）。**诚实边界**：跨文件系统 hard-link 失败会抛错（故意不降级为覆盖，那会恢复本 bug）；没在真实面板长期 held run 上重放 #223 的 853 份现场。Orca 读取器只校验 proof 四个身份键 `{executionId,generation,isolated,source}`，不解析 body。
 - **J 轮（Orca follow-up J）**：单次调用允许前言消息；死持有者的 `accepted.lock` 可回收（无身份旧锁要手删）；从未认领的 launch 报 `never-claimed` 并可重发 accept；`dist/build-info.json` 记构建 commit；provider 不服务模型 ⇒ `model-unavailable`。
-- **#439**：worker 回执超时可由 `CCLOOP_WORKER_RECEIPT_TIMEOUT_MS` 设，Orca 传 `10000`；本仓默认仍是 2000 ms，抬默认值要改判据、由人点名。
+- **#439**：worker 回执超时可由 `CCLOOP_WORKER_RECEIPT_TIMEOUT_MS` 设，Orca 传 `10000`；本仓默认 2026-12-25 由人点名改为 10000 ms（之前 2000）。
 - #439 的 2 s 回执超时是 Orca 现场 `launch-never-claimed` 的成因（负载 6 时空 node spawn 1735 ms）；`LAUNCH_RELAUNCH_LIMIT` 仍为 2。
 - **`ClaudePhaseAborted` 历史交错（B4）**：竞态与无效答案分支已修；精确历史交错仍未证成。
 
@@ -238,7 +238,7 @@
 - 2026-12-05 的资格实验（下面的单条 append 对比已被上一条取代，不是提速证据）（Orca `docs/research/2026-12-05-orca-journal-and-ccloop-storage-harness.mjs`）：同 10,000 条数据三形态字节一致；游标 9990 读 NDJSON+offset 0.31 ms／SQLite 1.08／整份 JSON 11.4；单条 append SQLite 0.14 ms vs 文件 22–27 ms（含 fsync，负载 16–22 下偏大）；500 条顺序 SQLite 81 ms vs JSON 14 s。未选型、未改 run 格式；掉电与 fencing 未测。
 - **格式读取器**（`feat(control): qualify the accepted storage format reader (#644 #654)`，2026-12-06）：已进 main，仍不写 tag。未标记和显式 `json-v1` 走旧 reader，合法未知和畸形 tag 具名拒绝。旧 pin 对新增 tag 仍 exit 1、`control-accepted-invalid`，忽略旁路 sidecar；详 Orca `docs/research/2026-12-05-mixed-writer-and-deployment-boundaries.md`。没有启用新格式。先证 Orca B′、stop、失败清理、归档／恢复及直读不吞拒绝、不误删；再证真命令撤权，不能排除旧 writer 就不得启用。根 `run/events.jsonl` 不是重建权威，collect 仍全读 `control/usage.json` 后切页；保 allowance H−1／saved-result H、landing 直读与旧归档。选型、掉电、跨版本 writer 均未验，未跑真 provider。设计与界线见 Orca 的格式 admission spec 和 storage qualification results。配对用例要设 `CCLOOP_STORAGE_FORMAT_LEGACY_CLI=<旧 pin>/dist/cli.js`，不设就跳过 2 条。
 - **有界有序读**（`feat(control): serve bounded ordered reads for one evidence report (Orca #644)`）：默认仍是 unary，不上线。配对和余项记在 Orca master spec §9.18。
-- **#193 流写两份**：量过（G4），events／transcript 两份都有人读。合并成一份要改既有判据（io-error 行为），要人点名。
+- **#193 流写两份**：量过（G4），events／transcript 两份都有人读。合并成一份要改 19 条既有判据，好处很小，建议关掉；依据见 `docs/superpowers/specs/2026-12-25-one-agent-stream-design.md` 的 Status 节。
 
 ## §14 转录、collect 与 control 输入
 
@@ -282,7 +282,7 @@
 - #519：人原话「ccloop #519 那条测试，回「同意改写，按 (a)+(b)」」，见 `tests/runtime/codex/protocol.test.ts` 旁的 `// Ruling:`。
 - `tests/runtime/claude/claudeSkillPluginDir.test.ts` 的 `goldenArgv` 加 `allowArgs`（人授权，Orca 会话 `3d229487`）；同文件的 argv 金样加两个可选属性 `decisions`／`debug`（人授权，Orca 会话 `3831d12f`）。
 - **这些轮里人授权改写过的既有判据**（D6 的提示金样、实时转录、`debug.located`／`flow`、10-21 一轮等）逐条记在各自提交里；带文件行号的清单在 2026-12-02 那次压缩提交的父提交原文中。
-- **待人确认**：`contextObservation` 报 `realtime` 那一笔（§8）改写了既有判据，旁有 ruling 注释，引用人当轮的授权原话（Orca 会话 `20e64d09`）。本仓 Rule 15 要人逐条点名；那份授权是概括授权，算不算逐条点名，交人确认。
+- `contextObservation` 报 `realtime` 那一笔（§8）对既有判据的改写，人 2026-12-25 逐条点名追认了（会话 `c0a392e9`），依据写在判据旁的 `Ruling:` 注释里。
 - 2026-12-03 的授权（开头 `allow-push`；「需要 repin 时可 push ccloop」「批准改写所有必要的判据」）只管那一轮，不结转。
 
 ## §18 Orca 侧历史与边界
