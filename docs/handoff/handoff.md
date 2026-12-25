@@ -70,6 +70,7 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 |---|---|
 | **负载 flake 是否进 `check-known-reds`** | `ompPhase`、`stalledCauseAndFloor`、`updates.test.ts` 等名单外的红（reference §16） |
 | **#193 流写两份，建议关掉不做** | 人 2026-12-25 同意合并，但点名的只有写出错那 2 条判据。独立审查数出实际要改 19 条（13 个文件），没有哪种「只存一份」的设计能避开；每次大输出的调用最多省约 0.2 秒和 16 MiB，归档里不省。没有实现。清单和给后来人的六条更正在 `docs/superpowers/specs/2026-12-25-one-agent-stream-design.md` 的 Status 节 |
+| **做完的活被 claude 报成 `partial`，建议下一件做** | Orca 2026-12-25 付费真跑：86 次执行里 6 次（haiku）。3 次说写不出 `diffPatch`（`acceptEdits` 下跑不了 `git diff`）；5 次照样通过验收，1 次因为给了失败字段却没写 `completionStatus: "partial"`，被 `claude-execute-partial-incomplete` 整次作废。建议：补丁由 ccloop 从 git 读；自相矛盾的答案按 partial 收下，交给检查判定。要人点名改 `claudePhaseSchemas.test.ts`「refuses a partial execute answer that lacks its failure type or message…」这条，可能还有别的，先写 spec 数清楚 |
 | **profile 的框架开销值** | 真 codex 一行提示要 10109–11590 input token，profile 值归人（reference §3） |
 
 ### 要付费，先问人
