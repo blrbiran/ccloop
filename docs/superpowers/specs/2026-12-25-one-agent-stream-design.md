@@ -4,6 +4,8 @@
 Ruling: on 2026-12-25 the owner approved, by name, merging the two copies into one and rewriting the criteria about
 write-error behaviour whole, never looser (question dialog, relayed by Orca session `c0a392e9`).
 
+*** Superseded the same day: reviewed, and not to be implemented. See the Status section at the end. ***
+
 ## 1. What is wrong
 
 Every codex and omp call writes the agent's stdout twice into its call directory:
@@ -151,3 +153,59 @@ Kept as they are: the two "transcript flush fails at close" criteria, `cappedLin
    agent; that held because the evidence was elsewhere. Is stopping right, given that the call could otherwise finish with
    evidence that recovery would trust?
 3. Is failing closed enough for the rollback case of §8, or must one release write both files first?
+
+## Status, 2026-12-25: not to be implemented; recommended to close #193 unmerged
+
+Orca session `c0a392e9`, after an independent review of this draft. Sections 1–11 stay as they were reviewed; where they
+differ from this section, this section holds.
+
+Nothing of this design was built. The review counted 19 existing criteria in 13 files that must change. The owner's approval
+names only the two about write errors, and no design that stores each row once avoids the other 17. The gain is small: about
+0.2 s and at most 16 MiB for a call of that size (the review's figures, not measured again here), and Orca's archive saves
+nothing. It goes back to the owner with the recommendation to close #193 without merging the two copies.
+
+### The 19 criteria
+
+Read from the tests at `4f71ba2`: every criterion that opens a call's `events.jsonl`, directly or through a helper.
+
+| file | criterion | approved |
+|---|---|---|
+| `tests/runtime/recordOpenFailure.test.ts` | codex: io-error, no agent spawned, the events record closed | yes |
+| | omp: io-error, never started, no agent spawned, the events record closed | yes |
+| `tests/runtime/codex/runCodexPhase.test.ts` | observes complete stdout rows per line without changing raw evidence or decoding | no |
+| | uses exact safe argv, cwd, stdin and private raw evidence | no |
+| | completes a call printing past 16 MiB and under 1 GiB, its evidence capped and its transcript whole | no |
+| `tests/runtime/omp/ompPhase.test.ts` | observes complete stdout rows per line without changing raw evidence or decoding | no |
+| | completes an event stream past 16 MiB and under 1 GiB, its evidence capped and its transcript whole | no |
+| `tests/runtime/transcriptCap.test.ts` | codex: a 130 MiB stream completes; the transcript is cut at a line end ≤ 128 MiB with one marker; events.jsonl ≤ 16 MiB | no |
+| | omp: a 130 MiB stream completes the same way | no |
+| `tests/control/handoffTranscript.test.ts` | a fake codex printing 40 MiB per phase completes its run and collect returns a candidate | no |
+| `tests/runtime/omp/ompExecuteFormatFailure.test.ts` | flattened taskResult fields: failed, cause unknown with the refused keys as detail, and the work is findable under the named ref | no |
+| `tests/control/handoffDeadlineUsage.test.ts` | books the observed tokens as a known cumulative and still hands off a partial candidate that answers its request | no |
+| `tests/control/ompVerificationOnlyRecovery.test.ts` | refuses checks that could rely on ignored bytes absent from the published Git tree | no |
+| `tests/runtime/codex/stalledCauseAndFloor.test.ts` | preserves the stdout floor for an exact execute abort | no |
+| `tests/runtime/codex/abortedUsage.test.ts` | returns the observed tokens on an aborted outcome after a usage line, and null before any | no |
+| | carries the observation on CodexPhaseAborted for plan and verify, and for execute only when one exists | no |
+| `tests/runtime/omp/ompToolRules.test.ts` | without <marker>.tools.json the fake's execute output is the four rows it printed before | no |
+| `tests/runtime/omp/ompSingleCall.test.ts` | books null and uses no output when the request is aborted after a complete message_end | no |
+| `tests/controller/liveTokenThreshold.test.ts` | omp execute: the fake is killed before it finishes, and the run ends exhausted with the observed tokens booked (§10 missed this one) | no |
+
+### Corrections, for whoever picks it up
+
+1. **§5, write errors.** Stop the call as `io-error` only while the raw bytes received, the failing chunk included, are at
+   most 16 MiB. After that a failed write only sets `transcriptError`: today `events.jsonl` has stopped recording by then, so
+   such a failure does not stop the call.
+2. **§3 and §7, readers.** `events.jsonl` is read in three different ways: `readPrivateFile` (`src/control/paths.ts:90`, no
+   limit), `readTaskResultFile` (`src/control/taskResultEvidence.ts:42`, called with a 16 MiB limit, so it refuses a longer
+   transcript) and the synchronous getter in `attachOutcomeStream` (`src/runtime/streamLines.ts:274`). One function does not
+   replace them: it takes a bounded streaming read that keeps each reader's path checks, and a synchronous form.
+3. **§3 rule 1, which rows have a marker.** The predicate must be shared with the writer (`ObservedTranscriptFile.marker`),
+   not written a second time. The writer decodes with a fatal `TextDecoder`, which strips a byte-order mark, so a row that
+   starts with one parses there and gets a marker; an oversized row and a row of invalid UTF-8 get none.
+4. **§3 rule 4 and I5, the cap.** The newline ccloop adds at close to a last row without one must not count toward the cap: a
+   stream of exactly 16 MiB would otherwise lose its last row.
+5. **§8, rollback.** "It fails closed" is wrong for the handoff packet. An older build retains only the names it finds, and
+   `src/control/handoff.ts:249` passes `retainFile` a throwaway `missing` list, so the raw log is dropped without a word.
+6. **§11 question 2.** Orca spec 2026-10-23 §4.2 speaks of the cap only ("The cap stops recording, never the agent"). It does
+   not say that a transcript write failure never stops the agent. That reading is ccloop's own, in a comment of
+   `src/runtime/codex/runCodexPhase.ts` ("the cap, and so a failure of the transcript, never stops the agent").
