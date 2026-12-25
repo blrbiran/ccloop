@@ -38,6 +38,11 @@ function fail(message) {
 const top = spawnSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" });
 if (top.status !== 0) fail(`not inside a git repository: ${top.stderr.trim()}`);
 const root = top.stdout.trim();
+// A handoff holds the current state; what is finished goes to reference.md beside it. Told, never refused.
+const handoff = join(root, "docs/handoff/handoff.md"), HANDOFF_BYTES = 40_000;
+if (existsSync(handoff) && statSync(handoff).size > HANDOFF_BYTES) {
+  console.warn(`warning: docs/handoff/handoff.md is ${statSync(handoff).size} bytes, over ${HANDOFF_BYTES}: move what is finished to docs/handoff/reference.md`);
+}
 function git(args) {
   const r = spawnSync("git", args, { cwd: root, encoding: "utf8" });
   if (r.status !== 0) fail(`git ${args.join(" ")} failed: ${r.stderr.trim()}`);

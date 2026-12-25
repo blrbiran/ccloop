@@ -122,6 +122,12 @@ describe("npm test selects the changed part", () => {
   });
 });
 
+it("says that the handoff has outgrown its size, in bytes, and still runs", () => {
+  // mutation: count characters -> no warning.
+  expect(dry({ "docs/handoff/handoff.md": "\u4ea4".repeat(13_334) }).out).toContain("handoff.md is 40002 bytes, over 40000");
+  expect(dry({ "docs/handoff/handoff.md": "\u4ea4".repeat(13_333) }).out).not.toContain("warning:");
+});
+
 describe("npm run test:full and package.json", () => {
   it("--full selects every test file whatever changed", () => {
     // mutation: ignore --full -> only the docs change's zero selection.
