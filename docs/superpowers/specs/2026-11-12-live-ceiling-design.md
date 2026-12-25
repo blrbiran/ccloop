@@ -108,3 +108,9 @@ above is unchanged. Orca spec: `docs/superpowers/specs/2026-11-25-ceiling-stop-k
   `CEILING_RESUME_NOTE` in `runLoop.ts`) in its prompt; it is not an inbox note and Orca sees no delivery for it.
 - No envelope or report field was added. Criteria: `tests/controller/ceilingContinuation.test.ts`,
   `tests/control/ceilingContinuationWorker.test.ts`. No existing criterion was edited.
+
+## Correction 2 (2026-12-25, Orca session c0a392e9, #478)
+
+The text above is unchanged. "Attempts" in the Correction of 2026-11-25 (a continuation resumes the attempt it stopped in,
+so it does not cost an additional attempt) was a controller decision waiting for the owner. The owner ratified it as
+implemented on 2026-12-25, in a question dialog relayed by Orca session `c0a392e9`. No code or criterion changed.

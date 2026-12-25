@@ -57,6 +57,8 @@ describe("single-call capability and its accept gate (Orca single-call estimate)
     // Rewritten for Orca #644 round eight (person's grant 2026-12-09, "批准改写所有必要的判据"; ruling: activate the context
     // protocol): the seven-key view describes the loop phase, which now observes context; the single call's own answer,
     // singleCallExecution, is unchanged and claims no context observation.
+    // Ruling: this rewrite, and the codex one below, were ratified by name by the owner on 2026-12-25 (question dialog, relayed by Orca session c0a392e9):
+    // the 2026-12-09 grant above was general, and Rule 15 asks for the criterion to be named. Their assertions are unchanged.
     expect(claudeResolution.capabilities).toEqual({ ...SEVEN, contextObservation: "realtime", contextWindowTokens: 200000 });
     expect(JSON.parse(claude.stdout)).toEqual({ protocol: 3, ...claudeResolution, singleCallExecution: "v1" });
 

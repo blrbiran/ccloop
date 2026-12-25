@@ -86,6 +86,8 @@ describe("agent descriptors", () => {
     // Ruling #225/#297: isolated loop phases observe responses while running; context input remains unavailable.
     // Rewritten for Orca #644 round eight: the person granted "批准改写所有必要的判据" (2026-12-09) and ruled the same day to
     // activate the context-observation protocol; loop phases now report context occupancy, so the loop view says realtime.
+    // Ruling: this rewrite was ratified by name by the owner on 2026-12-25 (question dialog, relayed by Orca session c0a392e9):
+    // the 2026-12-09 grant above was general, and Rule 15 asks for the criterion to be named. Its assertions are unchanged.
     expect(codexDescriptor.capabilities(config("codex"))).toEqual({
       usageObservation: "realtime",
       budgetEnforcement: "soft",

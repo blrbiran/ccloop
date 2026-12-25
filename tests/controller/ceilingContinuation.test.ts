@@ -6,6 +6,8 @@
 // ceiling settle keys on both), carry exactly the paid evidence for the phase it resumes at, list nothing of the
 // interrupted phase as missing, and its continuation must resume that phase -- in the same attempt, so a task on its last
 // attempt is not refused -- with one note when the phase was cut mid-call. A stop that is not resumable stays as before.
+// Ruling: "in the same attempt" -- a continuation after a live ceiling costs no additional attempt -- was the controller's own
+// decision; the owner ratified it as implemented on 2026-12-25 (question dialog, relayed by Orca session c0a392e9).
 //
 // The worker is mirrored in `stopRun` (usage observations per settled phase, the ledger capture, the packet); the reader and
 // the workspace restore are the real ones, fed a resume bundle shaped as Orca's archive builds it (snapshot v2 pinned at
