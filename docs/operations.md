@@ -260,4 +260,4 @@ a live run costs data loss.
 - **`ls` reports observations, not conclusions.** Do not read `eligibleForContinuation=true` as "safe to continue".
 - **ccloop does not estimate cost.** It records the usage an adapter reports; when there is none it records "not
   available" rather than guessing.
-- See [the handoff](handoff/handoff.md) for recorded platform-specific test results and open failures.
+- See [the handoff](handoff/handoff.md) and [its reference by topic](handoff/reference.md) for recorded platform-specific test results and open failures.

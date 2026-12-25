@@ -83,6 +83,9 @@ export async function updateLiveCeiling(envelope: StartEnvelopeV3, ceiling: Live
  * The worker's view of the ceiling while the run runs: the highest revision read so far, polled every 50 ms (the handoff
  * request watcher polls every 20 ms). A read that fails keeps the last good value; the first failure of each streak is
  * reported through `onReadFailed`, so a run never stops or speeds up on a file it could not read.
+ *
+ * *** ERRATUM (Orca session c0a392e9, 2026-12-25) -- "polled every 50 ms" and "polls every 20 ms" no longer hold: since
+ * "perf(control): a run's three steady file polls wait 250 ms, not 20/50/50 (Orca #644)" both wait STEADY_POLL_MS. ***
  */
 export function createLiveCeilingWatch(
   sourceDir: string,

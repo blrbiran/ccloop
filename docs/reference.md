@@ -309,7 +309,7 @@ npm run test:full     # runs the full suite
 
 | What you want | Where |
 |---|---|
-| Current progress, open items, past rulings | [Handoff](handoff/handoff.md) and `.superpowers/sdd/**/progress.md` |
+| Current progress, open items, past rulings | [Handoff](handoff/handoff.md), [its reference by topic](handoff/reference.md) and `.superpowers/sdd/**/progress.md` |
 | Design and plan for each feature | [Specs](superpowers/specs/) and [plans](superpowers/plans/) |
 | The control protocol | [Protocol docs](control-protocol-v1.md) and [schemas](../src/control/protocol.ts) |
 | The codex adapter | [Codex adapter](codex-adapter.md) and [source](../src/runtime/codex/) |
