@@ -80,6 +80,7 @@ describe("the worker receipt timeout is settable, and unset it is 10 s (#439)", 
     expect(await launchAfter(2_600)).toBe("claimed");
     process.env.CCLOOP_WORKER_RECEIPT_TIMEOUT_MS = "300";
     // mutation: the launcher ignores the variable and waits its default -> "claimed", red.
-    expect(await launchAfter(2_600)).toBe("unknown");
+    // 1 s, not 2.6: the launch gives up at 300 ms and leaves this worker, which must be gone within the leak guard's 3 s.
+    expect(await launchAfter(1_000)).toBe("unknown");
   }, 30_000);
 });
