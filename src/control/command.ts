@@ -375,6 +375,7 @@ async function defaultHandler(request: ControlRequestV1, context: ControlContext
   if (request.method === "accept") {
     // Tester #439: the 2000 ms receipt default was the only value production could reach, because this dispatch passed
     // no binding. It reads CCLOOP_WORKER_RECEIPT_TIMEOUT_MS now (unset: the same 2000 ms, byte for byte).
+    // *** ERRATUM (Orca session c0a392e9, 2026-12-25): unset is now 10 s (DEFAULT_WORKER_RECEIPT_TIMEOUT_MS), by the owner's ruling. ***
     return await acceptStart(request.input, { agentsTablePath: context.agentsTablePath, receiptTimeoutMs: workerReceiptTimeoutMs() });
   }
   if (request.method === "inspect") {

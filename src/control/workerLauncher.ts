@@ -26,8 +26,11 @@ function wait(ms: number): Promise<void> {
  * loaded machine a bare `node` child took 1735 ms just to spawn and write its first receipt. The variable lets an
  * operator raise it per machine; unset, unusable or non-positive values keep the 2000 ms default, so nothing that
  * already works changes.
+ * *** ERRATUM (Orca session c0a392e9, 2026-12-25): the default is 10 s, by the owner's ruling of that day; "keep the
+ * 2000 ms default" above is history. A launch whose worker was merely slow to start was marked never-claimed, and that
+ * worker then lost its claim and ran nothing. A worker that exits or cannot be spawned still ends the wait at once. ***
  */
-export const DEFAULT_WORKER_RECEIPT_TIMEOUT_MS = 2_000;
+export const DEFAULT_WORKER_RECEIPT_TIMEOUT_MS = 10_000;
 export function workerReceiptTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
   const raw = Number(env.CCLOOP_WORKER_RECEIPT_TIMEOUT_MS);
   return Number.isSafeInteger(raw) && raw > 0 ? raw : DEFAULT_WORKER_RECEIPT_TIMEOUT_MS;

@@ -3,6 +3,10 @@
 // `control accept` dispatch (command.ts acceptStart) passes no receiptTimeoutMs, so the default was the only value in
 // production. CCLOOP_WORKER_RECEIPT_TIMEOUT_MS makes it settable without changing any existing behaviour: unset, the
 // 2000 ms default stands.
+// *** ERRATUM (Orca session c0a392e9, 2026-12-25): "unset, the 2000 ms default stands" no longer holds. Ruling: the owner,
+// asked by name about this criterion on 2026-12-25 (question dialog, Orca session c0a392e9), approved raising the default
+// from 2 s to 10 s, the value Orca already passed. Both criteria below are rewritten whole for it: an unset or unusable
+// value gives 10 s, a worker slower than the old default is claimed with nothing set, and the variable still decides. ***
 import { afterEach, describe, expect, it } from "vitest";
 import { mkdtemp, writeFile, chmod, realpath, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -31,40 +35,51 @@ async function slowWorker(dir: string, delayMs: number): Promise<string> {
   return path;
 }
 
-describe("the worker receipt timeout is settable, and unset keeps 2000 ms (#439)", () => {
-  it("reads CCLOOP_WORKER_RECEIPT_TIMEOUT_MS, and falls back to 2000 ms when it is unset or unusable", () => {
-    const previous = process.env.CCLOOP_WORKER_RECEIPT_TIMEOUT_MS;
-    disposers.push(() => { if (previous === undefined) delete process.env.CCLOOP_WORKER_RECEIPT_TIMEOUT_MS; else process.env.CCLOOP_WORKER_RECEIPT_TIMEOUT_MS = previous; });
-    delete process.env.CCLOOP_WORKER_RECEIPT_TIMEOUT_MS;
-    // mutation: return the env value without the fallback -> the first assertion red.
-    expect(workerReceiptTimeoutMs()).toBe(2000);
+const setTimeoutVariable = (value: string | undefined): void => {
+  const previous = process.env.CCLOOP_WORKER_RECEIPT_TIMEOUT_MS;
+  disposers.push(() => { if (previous === undefined) delete process.env.CCLOOP_WORKER_RECEIPT_TIMEOUT_MS; else process.env.CCLOOP_WORKER_RECEIPT_TIMEOUT_MS = previous; });
+  if (value === undefined) delete process.env.CCLOOP_WORKER_RECEIPT_TIMEOUT_MS; else process.env.CCLOOP_WORKER_RECEIPT_TIMEOUT_MS = value;
+};
+
+/**
+ * What the record says after launching a worker that takes `delayMs` to write its receipt. No receiptTimeoutMs on purpose:
+ * this exercises the launcher's OWN default, which is what a caller that passes no binding value gets.
+ */
+async function launchAfter(delayMs: number): Promise<string> {
+  // writeAccepted canonicalises its root (paths.ts), so the source directory must be the real one: on macOS
+  // mkdtemp hands back /var/... which is a link to /private/var/...
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "ccloop-receipt-")));
+  await mkdir(join(dir, "control"), { recursive: true, mode: 0o700 });
+  const worker = await slowWorker(dir, delayMs);
+  const record = {
+    protocol: 1 as const, envelopeHash: "a".repeat(64), executionId: `execution-${"0".repeat(8)}-0000-4000-8000-${"0".repeat(12)}`,
+    configHash: "b".repeat(64), generation: 1, acceptedAt: new Date().toISOString(), launch: "intended" as const, worker: null
+  };
+  await writeAccepted(dir, record);
+  await launchWorker(record, { sourceDir: dir, workerCommand: [process.execPath, worker] });
+  return (await readAccepted(dir)).launch;
+}
+
+describe("the worker receipt timeout is settable, and unset it is 10 s (#439)", () => {
+  it("reads CCLOOP_WORKER_RECEIPT_TIMEOUT_MS, and falls back to 10000 ms when it is unset or unusable", () => {
+    setTimeoutVariable(undefined);
+    // mutation: DEFAULT_WORKER_RECEIPT_TIMEOUT_MS back to 2_000 -> red here.
+    expect(workerReceiptTimeoutMs()).toBe(10_000);
     process.env.CCLOOP_WORKER_RECEIPT_TIMEOUT_MS = "15000";
-    expect(workerReceiptTimeoutMs()).toBe(15000);
+    expect(workerReceiptTimeoutMs()).toBe(15_000);
     // an unusable value must not shorten the wait to 0 (a silent never-claimed on every launch)
     for (const bad of ["", "abc", "0", "-5", "NaN"]) {
       process.env.CCLOOP_WORKER_RECEIPT_TIMEOUT_MS = bad;
-      expect(workerReceiptTimeoutMs()).toBe(2000);
+      expect(workerReceiptTimeoutMs()).toBe(10_000);
     }
   });
 
-  it("waits long enough for a worker slower than the default only when the env raises it", async () => {
-    const previous = process.env.CCLOOP_WORKER_RECEIPT_TIMEOUT_MS;
-    disposers.push(() => { if (previous === undefined) delete process.env.CCLOOP_WORKER_RECEIPT_TIMEOUT_MS; else process.env.CCLOOP_WORKER_RECEIPT_TIMEOUT_MS = previous; });
-    // writeAccepted canonicalises its root (paths.ts), so the source directory must be the real one: on macOS
-    // mkdtemp hands back /var/... which is a link to /private/var/...
-    const dir = await realpath(await mkdtemp(join(tmpdir(), "ccloop-receipt-")));
-    await mkdir(join(dir, "control"), { recursive: true, mode: 0o700 });
-    const worker = await slowWorker(dir, 2600);
-    const record = {
-      protocol: 1 as const, envelopeHash: "a".repeat(64), executionId: `execution-${"0".repeat(8)}-0000-4000-8000-${"0".repeat(12)}`,
-      configHash: "b".repeat(64), generation: 1, acceptedAt: new Date().toISOString(), launch: "intended" as const, worker: null
-    };
-    await writeAccepted(dir, record);
-    process.env.CCLOOP_WORKER_RECEIPT_TIMEOUT_MS = "6000";
-    // No receiptTimeoutMs here on purpose: this must exercise the launcher's OWN default, which is what production
-    // uses (command.ts acceptStart passes no binding value). Mutation: the launcher ignores the env and uses a plain
-    // 2000 -> the record is marked unknown and this assertion is red.
-    await launchWorker(record, { sourceDir: dir, workerCommand: [process.execPath, worker] });
-    expect((await readAccepted(dir)).launch).toBe("claimed");
-  }, 20_000);
+  it("claims a worker slower than the old 2 s with nothing set, and gives up earlier only when the variable says so", async () => {
+    setTimeoutVariable(undefined);
+    // mutation: the launcher waits 2_000 when no binding value is passed -> "unknown", red.
+    expect(await launchAfter(2_600)).toBe("claimed");
+    process.env.CCLOOP_WORKER_RECEIPT_TIMEOUT_MS = "300";
+    // mutation: the launcher ignores the variable and waits its default -> "claimed", red.
+    expect(await launchAfter(2_600)).toBe("unknown");
+  }, 30_000);
 });
