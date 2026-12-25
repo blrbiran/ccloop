@@ -1,13 +1,14 @@
 import {it,expect,vi} from "vitest";
 import {execFile} from "node:child_process";
 import {promisify} from "node:util";
-import {readFile,writeFile,rm} from "node:fs/promises";
+import {readdir,readFile,writeFile,rm} from "node:fs/promises";
 import {join,resolve} from "node:path";
 import {savedRecoveryFixture} from "./savedRecoveryFixture.js";
 import {sealCodex,writeAgentsTable} from "./agentsFixture.js";
 import {readUsageEvents} from "../../src/control/usage.js";
 import {loadScaledMs} from "../helpers/loadScale.js";
 import {reapLeakedProcesses} from "../setup/leakedProcesses.js";
+import {readProcessStart} from "../../src/ownership/ownerLiveness.js";
 const exec=promisify(execFile);
 async function nativeWorld(extraEnv:Record<string,string>={}){
  const f=await savedRecoveryFixture(),fake=join(f.root,'verifier.mjs'),calls=join(f.root,'provider-calls'),checks=join(f.root,'checks');
@@ -37,31 +38,83 @@ console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:10,output_
   const r=await call(method,input);if(method==='accept'&&r.stdout.includes('"never-claimed"'))throw Error(`the worker launch was never claimed: ${r.stdout.trim()}`);return r;
  };
  // Removing the root under a live worker is a race: it creates files between rm's readdir and its rmdir, and the ENOTEMPTY
- // thrown from a `finally` replaces the failure that led there. So whatever still runs under this root is stopped first --
- // by process group, since a worker's git children do not carry the root in their argv.
+ // thrown from a `finally` replaces the failure that led there. That is a cause of the ENOTEMPTY reds, seen by injection.
+ // So `remove`, for every `finally`, first stops at once whatever still runs for this world:
+ // - what names the root in its argv (the worker, the verifier), by process group: a worker's git children do not name it;
+ // - a validation check, which no argv ties to the root: it is a detached `node -e <wrapper>` with the root only as its cwd
+ //   (runSavedResultCheck). Its recorded group is stopped, if the pid still has the recorded start time. A worker killed
+ //   before it wrote that record leaves no check: the wrapper exits when its stdin closes with no command.
+ // Stopping hides a worker that should have exited by itself, so a test that passed calls `finish` as its last step: it
+ // gives what is left the leak guard's 3 s and fails naming it. Only a test that leaves its worker running on purpose does not.
+ const groups=new Set<number>();
+ const gone=(pgid:number)=>{try{process.kill(-pgid,0);return false;}catch{return true;}};
+ const liveChecks=async()=>{
+  const dir=join(f.runDir,'saved-result-checks'),live:number[]=[];
+  for(const index of await readdir(dir).catch(()=>[] as string[])){
+   const record=await readFile(join(dir,index,'process.json'),'utf8').then(JSON.parse,()=>null);
+   if(record!==null&&await readProcessStart(record.pid)===record.startedAt)live.push(record.pgid);
+  }
+  return live;
+ };
+ const stop=async(pgids:Iterable<number>)=>{
+  const all=[...pgids];for(const pgid of all)try{process.kill(-pgid,'SIGKILL');}catch{/* no member left */}
+  for(const until=Date.now()+loadScaledMs(3_000);Date.now()<until&&!all.every(gone);)await new Promise(r=>setTimeout(r,10));
+ };
+ const finish=async()=>{
+  const left=await reapLeakedProcesses(f.root);for(const p of left)groups.add(p.pid);
+  const names=[...left.map(p=>`${p.pid} ${p.command}`),...(await liveChecks()).map(pgid=>`${pgid} saved-result check`)];
+  if(names.length>0)throw Error(`the test left ${names.length} live process(es) behind:\n${names.join('\n')}`);
+ };
  const remove=async()=>{
-  const gone=(pgid:number)=>{try{process.kill(-pgid,0);return false;}catch{return true;}};
-  const groups=(await reapLeakedProcesses(f.root,0)).map(p=>p.pid);
-  for(const pgid of groups)try{process.kill(-pgid,'SIGKILL');}catch{/* no member left */}
-  for(const until=Date.now()+loadScaledMs(3_000);Date.now()<until&&!groups.every(gone);)await new Promise(r=>setTimeout(r,10));
+  for(const p of await reapLeakedProcesses(f.root,0))groups.add(p.pid);
+  await stop(groups);await stop(await liveChecks());
   await rm(f.root,{recursive:true,force:true});
  };
- return {...f,calls,checks,rpc,remove};
+ return {...f,calls,checks,rpc,finish,remove};
+}
+// Held at a crash point, the worker cannot end by itself before the assertion that it was stopped.
+async function heldWorld(root:string){
+ const marker=join(root,'crashed'),f=await nativeWorld({NODE_ENV:'test',CCLOOP_CONTROL_TEST_CRASH_POINT:'saved-result-before-entry',CCLOOP_CONTROL_TEST_CRASH_MARKER:marker});
+ const start=async()=>{
+  const accepted=await f.rpc('accept',f.input);expect(accepted.code,accepted.stderr).toBe(0);await waitFile(marker);
+  const pid:number=JSON.parse(await readFile(join(f.sourceDir,'control/accepted.json'),'utf8')).worker.pid;expect(()=>process.kill(pid,0)).not.toThrow();return pid;
+ };
+ return {f,start};
 }
 it('removes a world whose worker is still running only after stopping it',async()=>{
- const f=await nativeWorld();
+ const root=await mkdtemp('/private/tmp/t6-held-'),{f,start}=await heldWorld(root);
  try{
-  const accepted=await f.rpc('accept',f.input);expect(accepted.code,accepted.stderr).toBe(0);
-  const {pid}=JSON.parse(await readFile(join(f.sourceDir,'control/accepted.json'),'utf8')).worker;expect(()=>process.kill(pid,0)).not.toThrow();
-  // mutation: remove() without its stop -> ENOTEMPTY, or the worker outlives its root and the last assertion is red.
+  const pid=await start();
+  // mutation: remove() without its stop -> the worker outlives its root, red.
   await f.remove();await expect(readFile(join(f.sourceDir,'control/accepted.json'))).rejects.toMatchObject({code:'ENOENT'});
   expect(()=>process.kill(pid,0)).toThrow();
- }finally{await f.remove();}
+ }finally{await f.remove();await rm(root,{recursive:true,force:true});}
+},loadScaledMs(30_000));
+it('a passed test that leaves its worker running fails and names it',async()=>{
+ const root=await mkdtemp('/private/tmp/t6-held-'),{f,start}=await heldWorld(root);
+ // mutation: finish() stops without failing -> resolves, red.
+ try{const pid=await start();await expect(f.finish()).rejects.toThrow(`${pid} `);}finally{await f.remove();await rm(root,{recursive:true,force:true});}
+},loadScaledMs(30_000));
+it('finds and stops a validation check that only its working directory ties to the world',async()=>{
+ const root=await mkdtemp('/private/tmp/t6-check-'),script=join(root,'controller.mjs'),f=await nativeWorld();
+ await writeFile(script,`import {runSavedResultCheck} from ${JSON.stringify('file://'+resolve('dist/src/controller/verifySavedResult.js'))};await runSavedResultCheck(${JSON.stringify(f.runDir)},${JSON.stringify(f.root)},'printf x > check-running; exec sleep 600',0,undefined);`);
+ const {spawn}=await import('node:child_process'),owner=spawn(process.execPath,[script],{stdio:'ignore'}),closed=new Promise<void>(done=>owner.once('close',()=>done()));let pgid:number|undefined;
+ try{
+  await waitFile(join(f.root,'check-running'));owner.kill('SIGKILL');await closed;
+  const path=join(f.runDir,'saved-result-checks/0/process.json'),bytes=await readFile(path,'utf8'),record=JSON.parse(bytes);pgid=record.pgid;
+  // mutation: liveChecks() ignores the start time -> a recycled pid would be blamed and killed; finish() rejects, red.
+  await writeFile(path,JSON.stringify({...record,startedAt:'Thu Jan  1 00:00:00 1970'}));await f.finish();await writeFile(path,bytes);
+  // mutation: liveChecks() finds nothing -> resolves, red.
+  await expect(f.finish()).rejects.toThrow(`${pgid} saved-result check`);
+  // mutation: remove() does not stop the checks -> the group is still there, red.
+  await f.remove();expect(()=>process.kill(-pgid!,0)).toThrow();
+ }finally{owner.kill('SIGKILL');if(pgid)try{process.kill(-pgid,'SIGKILL');}catch{}await closed;await f.remove();await rm(root,{recursive:true,force:true});}
 },loadScaledMs(30_000));
 it('names a launch that no worker claimed instead of waiting for its worker',async()=>{
  const f=await nativeWorld({CCLOOP_WORKER_RECEIPT_TIMEOUT_MS:'1'});
  // mutation: drop the never-claimed check in rpc -> accept answers exit 0, red.
- try{await expect(f.rpc('accept',f.input)).rejects.toThrow('the worker launch was never claimed');}finally{await f.remove();}
+ try{await expect(f.rpc('accept',f.input)).rejects.toThrow('the worker launch was never claimed');}// no finish(): this launch leaves its worker behind on purpose.
+ finally{await f.remove();}
 },loadScaledMs(30_000));
 it('built CLI accepts a private package, runs only verification, records new actual usage, and harvests its approved candidate',async()=>{
  const f=await nativeWorld();try{
@@ -78,6 +131,7 @@ it('built CLI accepts a private package, runs only verification, records new act
   expect(events.filter(e=>e.bucket==='work').at(-1)?.cumulative).toMatchObject({attempts:1,sessions:1});
   expect(Object.hasOwn(result.terminal,'savedResult')).toBe(false);
   const replay=await f.rpc('accept',f.input);expect(replay.code,replay.stderr).toBe(0);expect(await readFile(f.calls,'utf8')).toBe('verify\n');
+  await f.finish();
  }finally{await f.remove();}
 },loadScaledMs(30_000));
 
@@ -106,6 +160,7 @@ it.each(["before-entry","entry-fsynced","verifier-returned","usage-settled","out
    if(['result-fsynced','terminal-fsynced'].includes(point))expect(resumed.status,resumed.stopReason??'').toBe('succeeded');
    else {expect(resumed.status).toBe('blocked_waiting_human');expect(resumed.stopReason).toBe('saved-result-verification-interrupted');expect(resumed.budgetSnapshot.tokenRemainingStatus).toBe(['usage-settled','output-fsynced'].includes(point)?'known':'unknown');}
   }
+  await f.finish();
  }finally{vi.unstubAllEnvs();if(pid)try{process.kill(pid,'SIGKILL');}catch{}await f.remove();await rm(root,{recursive:true,force:true});}
 },loadScaledMs(30_000));
 
@@ -132,6 +187,7 @@ it.each(['before-entry','entry-fsynced','usage-settled','result-fsynced','revoke
   const collect=await f.rpc('collect',{input:f.input,afterSeq:0});expect(collect.code,collect.stderr).toBe(0);expect(JSON.parse(collect.stdout).candidate.stopProof.isolated).toBe(true);
   const events=await readUsageEvents(f.sourceDir),replay=await f.rpc('settle-saved-result',{input:f.input});expect(replay.code,replay.stderr).toBe(0);expect(JSON.parse(replay.stdout)).toEqual(value);expect(await readUsageEvents(f.sourceDir)).toEqual(events);
   expect(await readFile(f.calls,'utf8').catch(()=>'')).toBe(calls);expect(await readFile(f.checks,'utf8').catch(()=>'')).toBe(checks);
+  await f.finish();
  }finally{if(pid)try{process.kill(pid,'SIGKILL');}catch{}await f.remove();await rm(root,{recursive:true,force:true});}
 },loadScaledMs(30_000));
 
@@ -183,6 +239,7 @@ it.each(['before-entry','usage-settled'])('admits an explicit successor after %s
   let result:any;for(const until=Date.now()+loadScaledMs(12_000);Date.now()<until;){const r=await next.rpc('collect',{input:next.input,afterSeq:0});expect(r.code,r.stderr).toBe(0);result=JSON.parse(r.stdout);if(result.terminal)break;await new Promise(r=>setTimeout(r,50));}
   expect(result.terminal?.status,JSON.stringify(result)).toBe('succeeded');expect(await readFile(next.calls,'utf8')).toBe('verify\n');
   expect((await readUsageEvents(next.sourceDir)).filter(e=>e.bucket==='work').at(-1)?.cumulative).toMatchObject({tokens:15,attempts:1,sessions:1});expect(funding.inheritedUsage.tokens).toBe(crashPoint==='before-entry'?1000:1015);expect(funding.inheritedUsage.attempts).toBe(3);
+  await f.finish();await next.finish();
  }finally{if(pid)try{process.kill(pid,'SIGKILL');}catch{}await f.remove();await next.remove();await rm(root,{recursive:true,force:true});}
 },loadScaledMs(30_000));
 
@@ -217,6 +274,7 @@ it.each(['before-entry','entry-fsynced'])('missing lifecycle markers after %s ca
   const settled=await f.rpc('settle-saved-result',{input:f.input});expect(settled.code,settled.stderr).toBe(0);const value=JSON.parse(settled.stdout);
   expect(value.settlement).toMatchObject({disposition:'terminal',usageStatus:'unknown'});
   expect(await readFile(f.calls,'utf8').catch(()=>'')).toBe('');expect(await readFile(f.checks,'utf8').catch(()=>'')).toBe('');
+  await f.finish();
  }finally{if(pid)try{process.kill(pid,'SIGKILL');}catch{}await f.remove();await rm(root,{recursive:true,force:true});}
 },loadScaledMs(30_000));
 
@@ -259,6 +317,7 @@ it('does not reuse terminal-fsynced approval for a candidate changed before harv
   expect(replay.status).toBe('failed');expect(replay.stopReason).toBe('saved-result-modified-during-verification');
   expect(await readFile(f.calls,'utf8')).toBe('verify\n');expect(await readFile(f.checks,'utf8')).toBe('check\n');
   expect((await readUsageEvents(f.sourceDir)).filter(e=>e.bucket==='work').map(e=>e.cumulative?.tokens)).toEqual([0,15]);
+  await f.finish();
  }finally{if(pid)try{process.kill(pid,'SIGKILL');}catch{}await f.remove();await rm(root,{recursive:true,force:true});}
 },loadScaledMs(30_000));
 
@@ -284,6 +343,7 @@ it.each(['missing-publication','dirty-materialization','symlink-materialization'
   const got=await f.rpc('read-saved-result-settlement',{input:f.input,settlementRef:value.ref,ref:value.settlement.state});expect(got.code,got.stderr).toBe(0);const state=JSON.parse(Buffer.from(JSON.parse(got.stdout).base64,'base64').toString());
   expect(state.stopReason).toBe(kind==='missing-publication'?'saved-result-publication-unavailable':'saved-result-modified-during-verification');expect(state.status).not.toBe('succeeded');
   expect(await readFile(f.calls,'utf8')).toBe('verify\n');expect((await readUsageEvents(f.sourceDir)).filter(e=>e.bucket==='work').map(e=>e.cumulative?.tokens)).toEqual([0,15]);
+  await f.finish();
  }finally{await f.remove();}
 },loadScaledMs(30_000));
 it('never publishes a success whose ordinary result repository was poisoned outside the candidate',async()=>{
@@ -293,6 +353,7 @@ it('never publishes a success whose ordinary result repository was poisoned outs
   expect(value.candidate?.result).not.toBe('complete');expect(value.terminal?.status).not.toBe('succeeded');
   const settled=await f.rpc('settle-saved-result',{input:f.input});expect(settled.code,settled.stderr).toBe(0);expect(JSON.parse(settled.stdout).settlement).toMatchObject({disposition:'terminal',usageStatus:'known'});
   expect(await readFile(f.calls,'utf8')).toBe('verify\n');
+  await f.finish();
  }finally{await f.remove();}
 },loadScaledMs(30_000));
 
@@ -309,5 +370,6 @@ it.each(['wrong-parent','changed-tree'])('refuses a cleaned terminal with %s pub
   const response=await f.rpc('read-saved-result-settlement',{input:f.input,settlementRef:value.ref,ref:value.settlement.state});expect(response.code,response.stderr).toBe(0);
   expect(JSON.parse(Buffer.from(JSON.parse(response.stdout).base64,'base64').toString())).toMatchObject({status:'failed',stopReason:'saved-result-publication-unavailable'});
   expect(await readFile(f.calls,'utf8')).toBe('verify\n');expect((await readUsageEvents(f.sourceDir)).filter(e=>e.bucket==='work').map(e=>e.cumulative?.tokens)).toEqual([0,15]);
+  await f.finish();
  }finally{await f.remove();}
 },loadScaledMs(30_000));
