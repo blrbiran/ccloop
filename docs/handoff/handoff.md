@@ -52,7 +52,8 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 
 ## 当前状态
 
-- **pin 之后有一批新改动，Orca 不需要 repin**（2026-12-25，会话 `c0a392e9`）：产品代码只改了回执超时的默认值，2 秒 → 10 秒（人点名；Orca 本来就用环境变量传 10000）。其余是测试、注释和 spec。以 Orca `package-lock.json` 里的 pin 为准自己比。
+- **一次尝试改了什么，由 ccloop 从 git 读，不再问 agent**（2026-12-26；Orca 台账 #821；spec `docs/superpowers/specs/2026-12-26-observed-execution-design.md`，先读 §6）：三种 agent 的 execute 答案都不再写 `changedFiles`、`diffPatch`、`completionStatus`；没做完就写 `unfinished`（说明还剩什么）。检查决定成败，agent 的说法不决定。路径策略看到的是全部改动，包括未跟踪的新文件；工作树读不了就停下，不当作「没改」。规则和坑见 reference §5、§6。
+- **回执超时默认 10 秒**（Orca 本来就用环境变量传 10000）。Orca 的 pin 是哪一笔，看 Orca `package-lock.json`。
 - **准备与检查**（主题行 `feat(setup): setup only prepares, and the checks decide`；依据在 Orca 仓 `2026-12-24-checks-decide-design.md`）：准备命令全部跑，失败的告诉 agent，尝试继续；它们留下的、Git 看得见的改动会被还原（`ccloop/setup-tree`，Orca 也用它）；准备失败后必查命令红了，证据里写 `setup command failed: `（Orca 靠这个前缀识别，不要改）；只有工作树还原不了才以 `setup-failed` 结束。检查和准备一律 `sh -c`；codex 各阶段带 `allow_login_shell=false`。细节见 reference §11。
 - **交接撞上准备命令刚启动**（`fix(setup): a handoff that kills a setup command before its process is identified…`）：以前被记成「准备命令失败」，尝试会越过交接继续跑；现在算交接。同形状的 `saved-result-check-process-identity-unavailable`（`verifySavedResult.ts`）没见红过，没动。
 - **codex 的 `unexpected status 5xx/401/402/403`** 与 `last status …` 归同一原因，5xx 会重试：plan 和 verify 原地重试，execute 只在没见到动手时重试（`workObserved===false`）；429 仍由 `rateLimit.ts` 自己的窄定义管。
@@ -69,8 +70,6 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 | 事 | 现场 |
 |---|---|
 | **负载 flake 是否进 `check-known-reds`** | `ompPhase`、`stalledCauseAndFloor`、`updates.test.ts` 等名单外的红（reference §16） |
-| **#193 流写两份，建议关掉不做** | 人 2026-12-25 同意合并，但点名的只有写出错那 2 条判据。独立审查数出实际要改 19 条（13 个文件），没有哪种「只存一份」的设计能避开；每次大输出的调用最多省约 0.2 秒和 16 MiB，归档里不省。没有实现。清单和给后来人的六条更正在 `docs/superpowers/specs/2026-12-25-one-agent-stream-design.md` 的 Status 节 |
-| **做完的活被 claude 报成 `partial`，建议下一件做** | Orca 2026-12-25 付费真跑：86 次执行里 6 次（haiku）。3 次说写不出 `diffPatch`（`acceptEdits` 下跑不了 `git diff`）；5 次照样通过验收，1 次因为给了失败字段却没写 `completionStatus: "partial"`，被 `claude-execute-partial-incomplete` 整次作废。建议：补丁由 ccloop 从 git 读；自相矛盾的答案按 partial 收下，交给检查判定。要人点名改 `claudePhaseSchemas.test.ts`「refuses a partial execute answer that lacks its failure type or message…」这条，可能还有别的，先写 spec 数清楚 |
 | **profile 的框架开销值** | 真 codex 一行提示要 10109–11590 input token，profile 值归人（reference §3） |
 
 ### 要付费，先问人
@@ -78,7 +77,7 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 - codex 429 用 `gpt-6-luna` 真回归一次；5xx 已识别，其他措辞仍无样本。
 - #478 撞 live ceiling 后续跑，用真 codex 验收一次（reference §9）。
 - OMP skills 的真 provider 验收；OMP execute 成功后预算停下的恢复，没有真 OMP 回归。
-- 没有付费验收过的：codex `structuredOutput: "prompt"`；#465 MCP 名单重读；OMP `changedFiles` 以 git 为准。
+- 没有付费验收过的：codex `structuredOutput: "prompt"`；#465 MCP 名单重读。
 
 ### 未做
 
@@ -130,7 +129,7 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 
 # 📌 Orca 那条线（单节滚动 —— 每轮就地更新、不新增 Orca 章节）
 
-- **Orca（2026-12-25，会话 `c0a392e9`；同日前两轮 `1ada9bbd`、`83785f19`）**：两个会话都没 repin。`c0a392e9` 只改了 Orca 往 `work.memory` 里放什么（由 ccmem 按任务目标挑），本仓收到的形状没变。同日第三轮：Orca 的驱动现在提前并行收结果，**同一时刻可能有四五个 `control collect` 进程，各读不同的 run**（Orca `docs/research/2026-12-25-concurrent-runs.md`），本仓没为此改动。`1ada9bbd` 在 Orca 侧新增：任务停下后，人用 `accept-attempt`（重判已存的改动，不起 ccloop）或 `retry`（新 run 收到更正后的合同）改正写错的检查／准备命令；`setup command failed: ` 这个证据前缀 Orca 靠它识别，不要改。前一轮：本仓改动见「当前状态」，Orca 已 repin。付费真跑（隔离目录，只记工具报数）：准备命令必然失败而检查不需要它——claude haiku、codex 0.176.1（159,932 token）、omp（39,575 token）都落地；准备失败且检查也红——claude haiku（295,738 token，0.149 美元）停下等人、没有落地、没有再付第二次。codex 带着 `allow_login_shell=false` 真跑过了；上限停止那一笔由 Orca 的真实评审撞到过一次。
+- **Orca（2026-12-26，会话 `bb3525a7`）**：Orca 已 repin 到含「改动由 git 读」的那一笔；`execution.json` 的形状没变（`changedFiles`、`diffPatch` 由 ccloop 填），Orca 产品代码不用改。仍要知道的：Orca 的驱动并行收结果，**同一时刻可能有四五个 `control collect` 进程，各读不同的 run**；`work.memory` 的内容由 ccmem 按任务目标挑，本仓收到的形状没变；任务停下后，人用 `accept-attempt`（重判已存的改动，不起 ccloop）或 `retry`（新 run 收到更正后的合同）改正写错的检查／准备命令；`setup command failed: ` 前缀 Orca 靠它识别，不要改。
 - **Orca 仍要本仓提供的**：普通 required check 的取消（#764，见「未做」）。#777 的评审拆半依赖本仓把输出截断报成 `codex-exit-error`＋固定 detail；omp 没有原因，故不拆。
 - Orca 对本仓的依赖是 `ccloop/test-outcomes`、`ccloop/setup-tree`、`refs/ccloop/*` 与精确 pin 的构建（制品缺 `build-info.json` 会被拒）。
 - **Orca 依赖本仓、改之前先同步 Orca 的**：**claude 的 execute 答案也走严格解码**（2026-11-08：扁平／多义的最终消息现在整次失败，不再被 `parsed as T` 放行 —— 改这三个适配器的接受面前先同步 Orca）；`single-call-output-invalid`；单次调用记录的 `errorCode`／`usageLowerBound`／`failureCause`；collect 顶层 `decisions`、`debug`（含 `located`）、`flow`、`failureCause`（含 phase `setup`、cause `setup-failed`、`quota` 的 `detail` 文本）、`toolRules`、`transcripts`、`usageLowerBound`、`dirs[]`；features `transcripts:"v1"`；envelope `work.priorFailures`、`work.operatorNote`、`work.additionalRepos`；契约 `executionPolicy.toolRules`、`context.setupCommands`；required check evidence 的段格式；codex wire `flow` 的封闭形状与 strict 投影（及可选键 null 折回）；`contextWindowSource`；`agent-version-drift` 措辞；`control agent-installation-observe`；`refs/ccloop/*`；`execute-format-failure.json`；agents 表 codex `structuredOutput`；fake 参数约定（Orca 测试的 `ORCA_AGENTS_TABLE` 用 fake-codex `integration` 模式）；`blockRun` 原因串；`isRepeatedFailure`；已存结果恢复收据的 `client`／`personPrincipal` 规则与 `approximate-floor`／`orca-auto` 支。Orca 的 collect/features 解析是 strict——加键先让 Orca 接受。

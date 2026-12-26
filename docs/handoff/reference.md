@@ -74,7 +74,7 @@
 - **#62 `omp-stalled`（2026-10-28）**：omp 自己的流 watchdog 退出命名为 `omp-stalled`，单次调用记录带用量下界（主题行 `fix(omp): name omp's own stream watchdog exit omp-stalled and carry the usage lower bound in the single-call record`）。
 - **omp fold 与 plan 工具（#60，2026-10-27；spec `docs/superpowers/specs/2026-10-27-plan-phase-tools-design.md`）**：single call 的空停续跑照 phase fold 只记 token 不记消息（不再算第二个请求）；`ompPhaseTools(phase)` 一份名单喂 `--tools`、fold 与 plan 提示；plan 只有 read／grep／glob，plan 里调缺的工具 ⇒ `failureCause: tool-rule-violated`（detail 带工具名与 `args.path`），**不重试**——复用已有 cause 是因为 Orca 面板把名单外 cause 显示成 unknown；`src/runtime/failureCause.ts` 有 ERRATUM，工具规则 spec 有 Correction 节。
 - **omp 空停续跑与 perf L7（2026-10-26；计划 `docs/superpowers/plans/2026-10-26-omp-empty-stop-and-perf-l7.md`）**：omp 18.10.1 把只有无签名 thinking 的 `stop` 当空停、丢掉后重试并再发 `agent_start`；`OmpPhaseFold` 只在「`stop` 且有可行动内容」置 `ended`（签名 thinking 也算），答案后的第二答案／工具／第二终态仍拒。Node 24 下 `--max-old-space-size=64` 单独时 `heap_size_limit` 仍 256 MB，被测 spawn 加 `--max-semi-space-size=1`，阈值 32 MiB 不动。
-- **OMP `changedFiles` 以 git 为准（Orca #111、#116，2026-11-01）**：`OmpAdapter.execute` 不再因 `changedFiles` 与 git 不符判 `omp-changed-files-mismatch`，返回 `observedChangedPaths`，差异写 `<runDir>/changed-files-difference.json`（`runLoop` 用这个列表判路径策略与 verifier 主目标，只放松比对会让漏报文件绕过黑名单）。collect 顶层可选 `usageLowerBound:{tokens}`（`src/control/usageLowerBound.ts`，累加各调用 `usage-lower-bound.json`，坏文件不让 collect 失败），只展示、不记账。无真 OMP 付费验收。
+- **omp 的改动也由 git 观察**（§6；取代了 2026-11-01 只给 omp 的 `observedChangedPaths` 和 `changed-files-difference.json`，两者都已删）。2026-12-26 用真 omp 付费验过，未跟踪的新文件也在内。collect 顶层可选 `usageLowerBound:{tokens}`（`src/control/usageLowerBound.ts`，累加各调用 `usage-lower-bound.json`，坏文件不让 collect 失败），只展示、不记账。
 - omp 19.0.1 没有 `--no-mcp`，本仓只设 `OMP_MCP_TIMEOUT_MS=2000`。
 - 残余：omp 旧 `config.yaml`／`PI_CONFIG_DIR` 不进缓存键；provider 层首 token 前重试关不掉；`omitMaxOutputTokens` 模型与 OpenRouter 不发上限。
 - 零成本探针：omp 18.10.1 对 `127.0.0.1` 也走 `HTTP_PROXY`，启动时探测本地 ollama（fake 上游要吃掉意外请求）。
@@ -89,13 +89,22 @@
 - **`debug.located` 与不透明 `flow`**（spec `2026-10-22-debug-located-design.md`、`2026-10-22-flow-answer-key-design.md`）：codex wire `debug` 加可空 `located`，`debug`/`flow` 内嵌对象的 null 成员剥掉；`flow` 照 `debug` 不透明携带，codex wire 形状封闭、**不含 `candidates`** ⇒ codex 跑时 Orca 回退到模型候选；claude execute argv 必然多 `"flow":{}`。
 - **OMP 答案形状与诊断（#123、#121、#122、#138，2026-11-05／06）**：OMP execute 系统提示写出完整答案形状（`taskResult` 嵌套）；三种 kind 共用的执行提示也写明 `taskResult` 嵌套，金样 fixture `tests/fixtures/toolRules/executorPromptGolden.ts`；codex MCP 探针原因进拒绝文本；OMP 格式失败的 zod 问题进 `failureCause.detail`（≤512 B），并写 `<runDir>/execute-format-failure.json`（attempt refs、base、问题）；导出 `attemptRefNames()`。 **登记未修**：诊断文件不含 attempt commit SHA（人「同意」不改）；多仓 `dirs[]` 的 refs 不列。
 - **#347**：执行答案被拒细分 `narration-only`／`execution-not-json`／`execution-shape`。
-- **改这三个适配器的接受面前先同步 Orca。** claude 的 execute 答案 2026-11-08 起也走严格解码：扁平／多义的最终消息整次失败，不再被 `parsed as T` 放行。
+- **改这三个适配器的接受面前先同步 Orca。** 三种 agent 走同一个严格解码器：扁平／多义的最终消息整次失败。
+- **两个答案版本，谁捕获谁重放**（2026-12-26，spec `docs/superpowers/specs/2026-12-26-observed-execution-design.md`）：新捕获的答案是 `execute-answer-v2`，必填只有 `commandOutputs`、`stdoutStderrLog`，不认识的键拒收；`unfinished` 是字符串或字符串数组，空、`none`、null 都算「没有」。旧存档按冻结的 `strict-execution-v1` 重放，**不要改它**。以前要 agent 写补丁：claude 在 `acceptEdits` 下跑不了 `git diff`，做完的活被报成 partial；29 份执行答案里补丁占 53% 的字节。
+- **#193（流写两份）关掉不做**（人 2026-12-26）：要改 19 条既有判据，每次大输出最多省约 0.2 秒和 16 MiB。清单在 `docs/superpowers/specs/2026-12-25-one-agent-stream-design.md` 的 Status 节。
 
 ## §6 工具规则与路径策略
 
 - **每契约工具规则**（spec `docs/superpowers/specs/2026-10-22-per-contract-tool-rules-design.md`）：契约可选 `executionPolicy.toolRules`；缺省时 argv／prompt／collect 与 `2a2ae53` 逐字节相同（goldens `tests/fixtures/toolRules/golden-2a2ae53/`）；每条规则回报 `enforced|detected|recorded-only|refused`，写 `run/tool-rules.json`（0600），collect 顶层 `toolRules`。claude 前缀 `Bash(<v> *)`；codex `network:false` ⇒ execute `-c sandbox_workspace_write.network_access=false`＋每阶段 `-c web_search="disabled"`、`-c features.apps=false`；omp 执行后检查（含 `write`/`edit` 到 `xd:` 路径）⇒ `tool-rule-violated`（终止、不重试）。人的 claude 安装是 `bypassPermissions` ⇒ 本机 claude 的 `commands-closed` 恒为 `recorded-only`（人裁「不要改」）。**登记未修**：M2 报告在 worker 开始时读一次 `config.toml`、执行时每阶段再读；M7 omp 输出超限后违规以 output-limit 收尾（仍 failed）。
 - **D2 `pathPolicyMisses`**（主题行 `feat(control): report Git-observed allowlist misses in collect`）：allowlist `blocked_waiting_human` 的 collect 可选顶层 `pathPolicyMisses` 一次列全；主仓只信 Git 实测，额外仓给 repo key；denylist／文件数／不可观测／超 128 项不发授权证据；protocol-3/4 terminal 投影不带新键。Orca retry 只按这些结构化路径扩合同（`Orca/docs/superpowers/specs/2026-11-06-observed-path-retry-design.md`）。
-- OMP 的 `changedFiles` 以 git 为准：见 §4。plan 阶段调缺的工具判 `tool-rule-violated`：见 §4。
+- **改动从 git 观察**（`src/workspace/worktreeTree.ts`，三种 agent 一样）：复制 index → `git add -A` → `write-tree` → 与起点比。五条不能丢：
+  - 复制 index 要连 mtime 一起保留（`copyIndex`）；不保留，同一秒内的等长修改 12 次漏 11 次。
+  - 起点是每个工作树私有的 `refs/worktree/ccloop-start`，不是 HEAD。
+  - agent 自己提交过，ccloop 把 HEAD 移回起点、改动并进这次尝试（`foldAgentCommits`），它建的分支不动；否则提交过的文件会绕过路径策略。额外仓的 HEAD 动了仍停下等人。
+  - 把观察结果并进答案用 `Object.assign`；展开语法会丢掉不可枚举的 `failureCause`。
+  - 通过验证的尝试再判一次路径，因为检查可能写文件；没通过的不再判，否则检查的遗留会夺走重试。
+- 已知残留：检查写出的、允许的文件会进提交，但不在 `execution.json` 里（spec §6）。检查遗留未忽略且不允许的文件，会让通过的尝试停下等人：把它加进 `.gitignore`。
+- plan 阶段调缺的工具判 `tool-rule-violated`：见 §4。
 - **attempt 提交**不跑目标仓钩子（`ATTEMPT_IDENTITY` 加 `-c core.hooksPath=/dev/null`）。
 
 ## §7 失败原因、重试与看门狗
