@@ -4,14 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 // The harness is intentionally a standalone Node program, also callable by offline tests.
 // @ts-expect-error JavaScript validation entrypoint has no declaration file.
 import { runValidation, main } from "../../scripts/validate-codex-adapter.mjs";
 import { loadScaledMs } from "../helpers/loadScale.js";
 const exec=promisify(execFile),dirs:string[]=[];
-const root=fileURLToPath(new URL("../../",import.meta.url));
-beforeAll(async()=>{await exec("npm",["run","build"],{cwd:root,timeout:30000});},35000);
+// dist/ is what the harness spawns; both gates build it before any test, as for every other file that spawns it.
 afterEach(async()=>{for(const d of dirs.splice(0))await rm(d,{recursive:true,force:true});});
 const json=async(p:string)=>JSON.parse(await readFile(p,"utf8"));
 async function fixture(mode:string){
