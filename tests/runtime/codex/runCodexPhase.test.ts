@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { runCodexPhase } from "../../../src/runtime/codex/runCodexPhase.js";
 import type { AttemptContext } from "../../../src/runtime/types.js";
 import type { CodexConfig } from "../../../src/runtime/codex/protocol.js";
+import { loadScaledMs } from "../../helpers/loadScale.js";
 const fake=fileURLToPath(new URL("../../fixtures/fake-codex.mjs",import.meta.url));
 const read=async(p:string)=>readFile(p,"utf8");
 const alive=async(pid:number)=>promisify(execFile)("ps",["-o","stat=","-p",String(pid)]).then(r=>r.stdout.trim().length>0&&!r.stdout.trim().startsWith("Z"),()=>false);
@@ -106,7 +107,10 @@ describe("Codex phase process",()=>{
     expect(b.evidenceDir).not.toBe(a.evidenceDir);expect(b.reason).toBe("io-error");expect(b.final).toBeNull();
   });
   it("kills a TERM-ignoring process before returning abort",async()=>{
-    const f=await fixture("ignore-term");const a=new AbortController();const p=runCodexPhase(f.config,{phase:"execute",prompt:"p",context:{...f.context,abortSignal:a.signal}});
+    const f=await fixture("ignore-term");
+    // The process must get to run its TERM handler before the KILL: 50 ms was too short at load 50.
+    f.config.killGraceMs=loadScaledMs(500);
+    const a=new AbortController();const p=runCodexPhase(f.config,{phase:"execute",prompt:"p",context:{...f.context,abortSignal:a.signal}});
     await expect.poll(()=>read(f.marker).then(JSON.parse).catch(()=>null),{timeout:2000}).not.toBeNull();
     const {pid}=JSON.parse(await read(f.marker));expect(await alive(pid)).toBe(true);a.abort();
     expect((await p).reason).toBe("aborted");await expect.poll(()=>alive(pid),{timeout:2000}).toBe(false);
