@@ -200,12 +200,12 @@ const STAND_IN = `import { writeFileSync } from "node:fs";
 const args = process.argv.slice(2);
 if (args.includes("--version")) { process.stdout.write("9.9.9-probe\\n"); process.exit(0); }
 const schema = JSON.parse(args[args.indexOf("--json-schema") + 1]);
-const phase = schema.properties?.answer ? "single" : schema.properties?.changedFiles ? "execute" : schema.properties?.approved ? "verify" : "plan";
+const phase = schema.properties?.answer ? "single" : schema.properties?.commandOutputs ? "execute" : schema.properties?.approved ? "verify" : "plan";
 const spec = ${JSON.stringify(PHASES)}[phase];
 const body = {
   single: { answer: "x" },
   plan: { summary: "set answer", primaryTargetPaths: ["answer.txt"] },
-  execute: { changedFiles: ["answer.txt"], diffPatch: "", commandOutputs: [], stdoutStderrLog: "" },
+  execute: { commandOutputs: [], stdoutStderrLog: "" },
   verify: { approved: true, rejectCategory: "", primaryTargetPaths: ["answer.txt"], failingCommand: null, safeToRetry: false, evidence: [], pauseSignals: [], stopSignals: [] },
 }[phase];
 if (phase === "execute") writeFileSync("answer.txt", "42\\n");

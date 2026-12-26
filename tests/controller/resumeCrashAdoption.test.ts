@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { resumeLoop, ResumeNotEligibleError } from "../../src/controller/resumeLoop.js";
 import { adoptCrashedRun } from "../../src/controller/adoptCrashedRun.js";
 import { readOwnerRecord, readRunState } from "../../src/persistence/fileStore.js";
-import { ScriptedAdapter } from "../../src/runtime/scriptedAdapter.js";
+import { ScriptedAgent } from "../scriptedAgent.js";
 import { buildProcessInstanceId } from "../../src/runtime/processIdentity.js";
 import { readProcessStart } from "../../src/ownership/ownerLiveness.js";
 import { LEASE_TTL_MS } from "../../src/ownership/lease.js";
@@ -178,7 +178,7 @@ describe("resume adopts a killed run (spec 2026-10-02 crash-resume §4.3)", () =
     const ownerId = await deadOwnerId();
     await seedKilledRun(runDir, contract, { id: ownerId, leaseAffirmedAt: expiredLease() });
 
-    const finalState = await resumeLoop(runDir, new ScriptedAdapter([successFrame()]));
+    const finalState = await resumeLoop(runDir, new ScriptedAgent([successFrame()]));
 
     expect(finalState.status).toBe("succeeded");
     const types = (await readEvents(runDir)).map((e) => e.type);
@@ -212,7 +212,7 @@ describe("resume adopts a killed run (spec 2026-10-02 crash-resume §4.3)", () =
     const { runDir, contract } = await newRunDir();
     await seedKilledRun(runDir, contract, { id: await deadOwnerId(), leaseAffirmedAt: null });
 
-    const finalState = await resumeLoop(runDir, new ScriptedAdapter([successFrame()]));
+    const finalState = await resumeLoop(runDir, new ScriptedAgent([successFrame()]));
 
     expect(finalState.status).toBe("succeeded");
     expect((await readEvents(runDir)).map((e) => e.type)).toContain("owner_crash_adopted");
@@ -225,7 +225,7 @@ describe("resume adopts a killed run (spec 2026-10-02 crash-resume §4.3)", () =
     await seedKilledRun(runDir, contract, { id: buildProcessInstanceId(), leaseAffirmedAt: expiredLease() });
     const before = await snapshot(runDir);
 
-    const refusal = await refusalOf(resumeLoop(runDir, new ScriptedAdapter([successFrame()])));
+    const refusal = await refusalOf(resumeLoop(runDir, new ScriptedAgent([successFrame()])));
 
     expect(refusal.message).toContain("alive");
     expect(refusal.message.startsWith("no owner transfer and the owner is alive: ")).toBe(true);
@@ -244,7 +244,7 @@ describe("resume adopts a killed run (spec 2026-10-02 crash-resume §4.3)", () =
     const group = await seedOrphanGroup(runDir);
     const before = await snapshot(runDir);
 
-    const refusal = await refusalOf(resumeLoop(runDir, new ScriptedAdapter([successFrame()])));
+    const refusal = await refusalOf(resumeLoop(runDir, new ScriptedAgent([successFrame()])));
 
     expect(refusal.message.startsWith("no owner transfer and the owner is alive: ")).toBe(true);
     expect(alive(group)).toBe(true);
@@ -259,7 +259,7 @@ describe("resume adopts a killed run (spec 2026-10-02 crash-resume §4.3)", () =
     await seedKilledRun(runDir, contract, { id: "pid:100", leaseAffirmedAt: expiredLease() });
     const before = await snapshot(runDir);
 
-    const refusal = await refusalOf(resumeLoop(runDir, new ScriptedAdapter([successFrame()])));
+    const refusal = await refusalOf(resumeLoop(runDir, new ScriptedAgent([successFrame()])));
 
     expect(refusal.message.startsWith("no owner transfer and the owner is undetermined: ")).toBe(true);
     expect(await snapshot(runDir)).toEqual(before);
@@ -272,8 +272,8 @@ describe("resume adopts a killed run (spec 2026-10-02 crash-resume §4.3)", () =
     await seedKilledRun(runDir, contract, { id: await deadOwnerId(), leaseAffirmedAt: expiredLease() });
 
     const results = await Promise.allSettled([
-      resumeLoop(runDir, new ScriptedAdapter([successFrame()])),
-      resumeLoop(runDir, new ScriptedAdapter([successFrame()])),
+      resumeLoop(runDir, new ScriptedAgent([successFrame()])),
+      resumeLoop(runDir, new ScriptedAgent([successFrame()])),
     ]);
 
     expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
@@ -297,7 +297,7 @@ describe("resume adopts a killed run (spec 2026-10-02 crash-resume §4.3)", () =
       priorOwnerEpoch: 2, newOwnerEpoch: null, eligibleForContinuation: false,
     }));
 
-    const finalState = await resumeLoop(runDir, new ScriptedAdapter([successFrame()]));
+    const finalState = await resumeLoop(runDir, new ScriptedAgent([successFrame()]));
 
     expect(finalState.status).toBe("succeeded");
     const adopted = (await readEvents(runDir)).filter((e) => e.type === "owner_crash_adopted");
@@ -312,7 +312,7 @@ describe("resume adopts a killed run (spec 2026-10-02 crash-resume §4.3)", () =
     const orphan = await seedOrphanGroup(runDir);
     expect(alive(orphan)).toBe(true);
 
-    const finalState = await resumeLoop(runDir, new ScriptedAdapter([successFrame()]));
+    const finalState = await resumeLoop(runDir, new ScriptedAgent([successFrame()]));
 
     expect(finalState.status).toBe("succeeded");
     expect(alive(orphan)).toBe(false);
@@ -330,7 +330,7 @@ describe("resume adopts a killed run (spec 2026-10-02 crash-resume §4.3)", () =
     await seedKilledRun(runDir, contract, { id: await deadOwnerId(), leaseAffirmedAt: expiredLease() });
     const orphan = await seedOrphanGroup(runDir);
 
-    const finalState = await resumeLoop(runDir, new ScriptedAdapter([successFrame()]));
+    const finalState = await resumeLoop(runDir, new ScriptedAgent([successFrame()]));
 
     expect(finalState.status).toBe("succeeded");
     expect(alive(orphan)).toBe(false);
@@ -351,7 +351,7 @@ describe("resume adopts a killed run (spec 2026-10-02 crash-resume §4.3)", () =
     const orphan = await seedOrphanGroup(runDir);
     const before = await snapshot(runDir);
 
-    const refusal = await refusalOf(resumeLoop(runDir, new ScriptedAdapter([successFrame()])));
+    const refusal = await refusalOf(resumeLoop(runDir, new ScriptedAgent([successFrame()])));
 
     expect(refusal.message).toBe("run directory belongs to an Orca control store; Orca recovers it");
     expect(alive(orphan)).toBe(true);
@@ -364,9 +364,9 @@ describe("resume adopts a killed run (spec 2026-10-02 crash-resume §4.3)", () =
   it("a second resume after adoption takes today's path (Review Focus 3)", async () => {
     const { runDir, contract } = await newRunDir();
     await seedKilledRun(runDir, contract, { id: await deadOwnerId(), leaseAffirmedAt: expiredLease() });
-    expect((await resumeLoop(runDir, new ScriptedAdapter([successFrame()]))).status).toBe("succeeded");
+    expect((await resumeLoop(runDir, new ScriptedAgent([successFrame()]))).status).toBe("succeeded");
 
-    const refusal = await refusalOf(resumeLoop(runDir, new ScriptedAdapter([successFrame()])));
+    const refusal = await refusalOf(resumeLoop(runDir, new ScriptedAgent([successFrame()])));
 
     expect(refusal.message).toBe("run status succeeded is not resumable");
     expect((await readEvents(runDir)).filter((e) => e.type === "owner_crash_adopted")).toHaveLength(1);

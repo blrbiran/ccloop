@@ -29,8 +29,7 @@ async function run(withNote: boolean) {
   await mkdir(inputDir); await mkdir(outputDir);
   await writeFile(join(inputDir, "README.md"), "no earlier tasks\n");
   const scriptPath = join(runtime.dir, "script.json");
-  await writeFile(scriptPath, JSON.stringify({ "codex-test": { files: { "answer.txt": "42\n" }, handoff: { "handoff.md": "H", "summary.md": "S" },
-    reportedChangedFiles: ["answer.txt", join(outputDir, "handoff.md"), join(outputDir, "summary.md")] } }));
+  await writeFile(scriptPath, JSON.stringify({ "codex-test": { files: { "answer.txt": "42\n" }, handoff: { "handoff.md": "H", "summary.md": "S" } } }));
   runtime.config.command.push(scriptPath);
   const sealed = await sealCodex(parseCodexConfig(runtime.config));
   const amount = { tokens: 100_000, activeMs: 60_000, attempts: 1, sessions: 1 };

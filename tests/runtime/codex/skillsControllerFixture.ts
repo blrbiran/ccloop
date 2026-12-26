@@ -19,7 +19,7 @@ if (args.includes("--version") && !args.includes("exec")) { console.log("9.9.9-f
 if (!args.includes("exec")) { process.argv.splice(2, 4); await import(fake); }
 const wire = JSON.parse(readFileSync(args[args.indexOf("--output-schema") + 1], "utf8"));
 const schema = wire.properties?.result ?? wire;
-const phase = schema.anyOf ? "execute" : schema.properties?.approved ? "verify" : "plan";
+const phase = schema.properties?.commandOutputs ? "execute" : schema.properties?.approved ? "verify" : "plan";
 if (phase === target) {
   const leaf = ".agents/skills/selected";
   process.stdin.resume();

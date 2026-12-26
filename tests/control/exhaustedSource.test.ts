@@ -26,7 +26,7 @@ const args=process.argv,s=JSON.parse(readFileSync(args[args.indexOf('--output-sc
 const phase=s.properties?.result?'execute':s.properties?.approved?'verify':'plan';
 if(phase==='verify')throw Error('verification must not enter');
 if(phase==='execute')writeFileSync('answer.txt','complete\\n');
-const value=phase==='plan'?{summary:'write answer',primaryTargetPaths:['answer.txt']}:{result:{changedFiles:['answer.txt'],diffPatch:'',commandOutputs:[],stdoutStderrLog:'done'}};
+const value=phase==='plan'?{summary:'write answer',primaryTargetPaths:['answer.txt']}:{result:{commandOutputs:[],stdoutStderrLog:'done'}};
 writeFileSync(args[args.indexOf('-o')+1],JSON.stringify(value));
 console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:10,output_tokens:5}}));
 `);
@@ -84,7 +84,7 @@ const args=process.argv,s=JSON.parse(readFileSync(args[args.indexOf('--output-sc
 const phase=s.properties?.result?'execute':s.properties?.approved?'verify':'plan';
 if(phase==='verify')throw Error('verification must not enter');
 if(phase==='execute')writeFileSync('answer.txt','complete\\n');
-const value=phase==='plan'?{summary:'write answer',primaryTargetPaths:['answer.txt']}:{result:{changedFiles:['answer.txt'],diffPatch:'',commandOutputs:[],stdoutStderrLog:'done'}};
+const value=phase==='plan'?{summary:'write answer',primaryTargetPaths:['answer.txt']}:{result:{commandOutputs:[],stdoutStderrLog:'done'}};
 writeFileSync(args[args.indexOf('-o')+1],JSON.stringify(value));
 console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:10,output_tokens:5}}));
 `);
@@ -107,10 +107,10 @@ if(process.argv.includes('--version')){console.log('9.9.9-fake');process.exit(0)
 if(!process.argv.includes('exec')){process.stdout.write(process.argv.includes('mcp')?'[]\\n':process.argv.includes('models')?'{"models":[]}\\n':'',()=>process.exit(0));await new Promise(()=>{})}
 let prompt='';for await(const part of process.stdin)prompt+=part;
 const args=process.argv,s=args.includes('--output-schema')?readFileSync(args[args.indexOf('--output-schema')+1],'utf8'):prompt;
-const phase=s.includes('"approved"')?'verify':s.includes('"changedFiles"')?'execute':'plan';
+const phase=s.includes('"approved"')?'verify':s.includes('"commandOutputs"')?'execute':'plan';
 if(phase==='verify')throw Error('verification must not enter');
 if(phase==='execute')writeFileSync('answer.txt','complete\\n');
-const value=phase==='plan'?{summary:'write answer',primaryTargetPaths:['answer.txt']}:{result:{changedFiles:['answer.txt'],diffPatch:'',commandOutputs:[],stdoutStderrLog:'done'}};
+const value=phase==='plan'?{summary:'write answer',primaryTargetPaths:['answer.txt']}:{result:{commandOutputs:[],stdoutStderrLog:'done'}};
 writeFileSync(args[args.indexOf('-o')+1],JSON.stringify(value));
 console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:10,output_tokens:5}}));
 `);
@@ -196,7 +196,7 @@ const args=process.argv,s=JSON.parse(readFileSync(args[args.indexOf('--output-sc
 const phase=s.properties?.result?'execute':s.properties?.approved?'verify':'plan';
 if(phase==='verify')throw Error('verification must not enter');
 if(phase==='execute')writeFileSync('answer.txt','complete\\n');
-const value=phase==='plan'?{summary:'write answer',primaryTargetPaths:['answer.txt']}:{result:{changedFiles:['answer.txt'],diffPatch:'',commandOutputs:[],stdoutStderrLog:'done'}};
+const value=phase==='plan'?{summary:'write answer',primaryTargetPaths:['answer.txt']}:{result:{commandOutputs:[],stdoutStderrLog:'done'}};
 writeFileSync(args[args.indexOf('-o')+1],JSON.stringify(value));
 console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:10,output_tokens:5}}));
 `);

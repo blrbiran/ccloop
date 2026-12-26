@@ -18,7 +18,7 @@ it("keeps failed execution usage and original bytes independently of missing cor
 });
 it("accepts direct execution through the real adapter",async()=>{
   const f=await codexFixture("final-text");dirs.push(f.dir);const finals=join(f.dir,"finals.json");
-  const execution={changedFiles:[],diffPatch:"",commandOutputs:[],stdoutStderrLog:"ok"};
+  const execution={commandOutputs:[],stdoutStderrLog:"ok"};
   await writeFile(finals,JSON.stringify({execute:JSON.stringify(execution)}));
   expect(await new CodexAdapter({...f.config,command:[...f.config.command,finals]}).execute(f.context)).toMatchObject({...execution,tokenUsage:15});
 });

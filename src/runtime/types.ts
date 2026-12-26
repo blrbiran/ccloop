@@ -121,6 +121,9 @@ export type AttemptPlan = {
   modelUsage?: ModelUsageV1[];
 };
 
+/** What the controller read from git after the execute phase (spec 2026-12-26-observed-execution-design.md §2.2). */
+type ObservedChanges = { changedFiles: string[]; diffPatch: string };
+
 type ExecutionArtifacts = {
   /** Optional executor explanation; availability never changes the actual execution outcome. */
   taskResult?: unknown;
@@ -129,8 +132,6 @@ type ExecutionArtifacts = {
   debug?: unknown;
   /** Orca's flow-step report (spec 2026-10-22-flow-answer-key-design.md §4): carried opaquely, like debug. */
   flow?: unknown;
-  changedFiles: string[];
-  diffPatch: string;
   commandOutputs: string[];
   stdoutStderrLog: string;
   tokenUsage?: number;
@@ -139,9 +140,7 @@ type ExecutionArtifacts = {
   modelUsage?: ModelUsageV1[];
 };
 
-export type CompleteExecutionResult = ExecutionArtifacts;
-
-export type PartialExecutionResult = ExecutionArtifacts & {
+type PartialAnswer = ExecutionArtifacts & {
   completionStatus: "partial";
   failureType: "timeout" | "error";
   failureMessage: string;
@@ -149,8 +148,11 @@ export type PartialExecutionResult = ExecutionArtifacts & {
   partialOrigin?: "runner";
 };
 
-export type ExecutionResult = CompleteExecutionResult | PartialExecutionResult;
-export type ExecutePhaseResult = ExecutionResult | null;
+/** What an adapter returns: the agent's answer. What changed is not the agent's to say. */
+export type ExecuteAnswer = ExecutionArtifacts | PartialAnswer;
+export type ExecutePhaseResult = ExecuteAnswer | null;
+export type PartialExecutionResult = PartialAnswer & ObservedChanges;
+export type ExecutionResult = (ExecutionArtifacts & ObservedChanges) | PartialExecutionResult;
 
 export type ExecutionRecovery = {
   executeEntered: true;

@@ -1,7 +1,6 @@
 // Multi-repo runs (Orca spec 2026-10-24-multi-dir-projects §11.5 "Prompts", §16.1 C7; review 1): with extra worktrees,
 // the planner, executor and verifier prompts carry one Directories section right after the success condition, naming
-// every directory's key, absolute worktree and allowed paths (and an extra's checks); the executor is told changedFiles
-// stays relative to its working directory. Without extra worktrees every prompt is as before.
+// every directory's key, absolute worktree and allowed paths (and an extra's checks). Without extra worktrees every prompt is as before.
 import { describe, expect, it } from "vitest";
 import { loopContractSchema } from "../../src/contract/schema.js";
 import { buildExecutorPrompt, buildPlannerPrompt, buildVerifierPrompt } from "../../src/runtime/claude/prompts.js";
@@ -24,25 +23,24 @@ const SECTION = [
   "- docs: /run/dirs/attempt-1/docs  allowed: docs/**  checks run there: none",
 ];
 const VERIFIER_LINE = "A required check labelled [<key>] ran in that directory's worktree, not in the working directory.";
-const CHANGED_FILES = "changedFiles lists only the paths you changed in the working directory, relative to it. ccloop observes the other directories itself.";
+const CHANGED_FILES = "changedFiles";
 const after = (prompt: string, line: string) => { const lines = prompt.split("\n"); return lines.slice(lines.indexOf(line) + 1); };
 
 describe("the Directories section (C7)", () => {
   it("planner: right after the success condition, every key, path and allowed path", () => {
     const prompt = buildPlannerPrompt(multi, undefined, undefined, undefined, context);
     expect(after(prompt, "Success condition: answer is 42").slice(0, 4)).toEqual(SECTION);
-    expect(prompt).not.toContain(CHANGED_FILES);
     expect(prompt).not.toContain(VERIFIER_LINE);
   });
 
-  it("executor: the same section, then the changedFiles rule", () => {
-    expect(after(buildExecutorPrompt(context), "Success condition: answer is 42").slice(0, 5)).toEqual([...SECTION, CHANGED_FILES]);
+  it("executor: the same section; which directory a change is in is read from git, not asked", () => {
+    expect(after(buildExecutorPrompt(context), "Success condition: answer is 42").slice(0, 4)).toEqual(SECTION);
+    expect(buildExecutorPrompt(context)).not.toContain(CHANGED_FILES);
   });
 
   it("verifier: the same section, with every extra repository, then the labelled-check sentence (review M6)", () => {
     const prompt = buildVerifierPrompt(context);
     expect(after(prompt, "Success condition: answer is 42").slice(0, 5)).toEqual([...SECTION, VERIFIER_LINE]);
-    expect(prompt).not.toContain(CHANGED_FILES);
   });
 
   it("without extra worktrees: no section, and the executor prompt is the 2a2ae53 golden with the ruled lines replaced", async () => {

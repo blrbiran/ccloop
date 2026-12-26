@@ -1,7 +1,7 @@
 import { rm } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { readSavedResultEligibility } from "../../src/control/savedResultRecovery.js";
-import { executeWireJsonSchema } from "../../src/runtime/codex/protocol.js";
+import { archivedExecuteWireJsonSchema } from "../../src/runtime/codex/protocol.js";
 import { savedRecoveryFixture } from "./savedRecoveryFixture.js";
 
 const isolation = ["-c", "notify=[]", "-c", "features.plugins=false", "-c", "include_apps_instructions=false",
@@ -12,7 +12,7 @@ async function withPhaseIsolation(extra: string[] = [], modernSchema = false, wi
   const f = await savedRecoveryFixture();
   for (const entry of f.archive.logs) {
     if (modernSchema && entry.kind === "file" && /^run\/codex\/1\/execute\/call-[^/]+\/schema\.json$/.test(entry.path)) {
-      entry.ref = await f.put({ type: "object", properties: { result: executeWireJsonSchema() }, required: ["result"], additionalProperties: false });
+      entry.ref = await f.put({ type: "object", properties: { result: archivedExecuteWireJsonSchema() }, required: ["result"], additionalProperties: false });
       continue;
     }
     if (entry.kind !== "file" || !/^run\/codex\/1\/(plan|execute)\/call-[^/]+\/outcome\.json$/.test(entry.path)) continue;
@@ -39,7 +39,7 @@ describe("saved result recovery of a phase-isolated Codex run", () => {
     finally { await rm(f.root, { recursive: true, force: true }); }
   });
 
-  it("accepts the execute wire schema the current phase runner writes", async () => {
+  it("accepts the execute wire schema an archive of before 2026-12-26 holds", async () => {
     const f = await withPhaseIsolation([], true);
     try { expect(await readSavedResultEligibility(f.input)).toMatchObject({ status: "eligible" }); }
     finally { await rm(f.root, { recursive: true, force: true }); }

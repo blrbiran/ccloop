@@ -89,7 +89,7 @@ if (phaseScript !== null && (phaseScript.phase === undefined || phaseScript.phas
 }
 if (phase === "execute") writeFileSync("answer.txt", "42\n");
 const result = phase === "plan" ? { summary: "Set answer to 42", primaryTargetPaths: ["answer.txt"] }
-  : phase === "execute" ? { changedFiles: ["answer.txt"], diffPatch: "", commandOutputs: [], stdoutStderrLog: "wrote answer" }
+  : phase === "execute" ? { commandOutputs: [], stdoutStderrLog: "wrote answer" }
     : { approved: true, rejectCategory: "", primaryTargetPaths: ["answer.txt"], failingCommand: null, safeToRetry: false, evidence: ["answer is 42"], pauseSignals: [], stopSignals: [] };
 // Reported decisions and debug (ccloop spec 2026-10-20 §5): with `<marker>.reported.json` present, the execute answer also
 // carries its fields (decisions, debug, anything given). Without the file nothing changes; the argv convention is unchanged.

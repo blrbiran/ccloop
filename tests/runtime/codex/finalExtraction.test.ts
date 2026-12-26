@@ -14,7 +14,7 @@ afterEach(async () => { for (const d of dirs.splice(0)) await rm(d, { recursive:
 const FENCE = "`".repeat(3);
 const fenced = (value: unknown) => `${FENCE}json\n${JSON.stringify(value, null, 2)}\n${FENCE}`;
 const plan = { summary: "inspect target", primaryTargetPaths: ["answer.txt"] };
-const complete = { changedFiles: ["answer.txt"], diffPatch: "fixture patch", commandOutputs: ["ran"], stdoutStderrLog: "log" };
+const complete = { commandOutputs: ["ran"], stdoutStderrLog: "log" };
 const partial = { ...complete, completionStatus: "partial", failureType: "error", failureMessage: "stopped early" };
 const rejection = { approved: false, rejectCategory: "check", primaryTargetPaths: ["answer.txt"], failingCommand: "node check.cjs", safeToRetry: true, evidence: ["answer.txt is 0"], pauseSignals: [] as string[], stopSignals: [] as string[] };
 const approvalTemplate = { approved: true, rejectCategory: "", primaryTargetPaths: [] as string[], failingCommand: null, safeToRetry: false, evidence: [] as string[], pauseSignals: [] as string[], stopSignals: [] as string[] };

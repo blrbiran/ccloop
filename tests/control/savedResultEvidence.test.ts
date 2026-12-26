@@ -81,7 +81,7 @@ it('captures original attempt, usage, full snapshot and exact runtime bytes befo
  const f=await world();const response=await f.rpc('saved-result-evidence',{input:f.input});expect(response.code,response.stderr).toBe(0);
  const page=JSON.parse(response.stdout);expect(page.capsule,await readFile(join(f.runDir,"events.jsonl"),"utf8")).not.toBeNull();expect(page.attempt).toBe(1);
  const c=await jsonRef(f,page.capsule,page.capsule);
- expect(c).toMatchObject({schema:'ccloop-execution-format-failure-v1',identity:{runId:'run-1',executionId:'execution-1',envelopeHash:canonicalHash(f.input)},attempt:1,frozenContractHash:'b'.repeat(64),decoder:'strict-execution-v1',executor:{kind:'codex',configHash:f.input.claim.configHash},usage:{tokenUsage:15},verifier:{entered:false},completeness:{complete:true}});
+ expect(c).toMatchObject({schema:'ccloop-execution-format-failure-v1',identity:{runId:'run-1',executionId:'execution-1',envelopeHash:canonicalHash(f.input)},attempt:1,frozenContractHash:'b'.repeat(64),decoder:'execute-answer-v2',executor:{kind:'codex',configHash:f.input.claim.configHash},usage:{tokenUsage:15},verifier:{entered:false},completeness:{complete:true}});
  expect(await jsonRef(f,page.capsule,c.artifacts.runtimeContract)).toEqual(f.contract);
  expect(c.artifacts.runtimeContract.hash).not.toBe(c.frozenContractHash);
  const snap=await jsonRef(f,page.capsule,c.snapshot);

@@ -24,7 +24,7 @@ import { readOwnerRecord, writeOwnerRecord, writeOwnerTransferRecord } from "../
 import { applyOwnerEpochTransfer } from "../../src/ownership/ownerController.js";
 import { checkRunLease } from "../../src/controller/leaseGate.js";
 import { buildProcessInstanceId } from "../../src/runtime/processIdentity.js";
-import { ScriptedAdapter } from "../../src/runtime/scriptedAdapter.js";
+import { ScriptedAgent } from "../scriptedAgent.js";
 import { sweepRuns } from "../../src/sweep/sweepRuns.js";
 import type { LoopContract } from "../../src/contract/schema.js";
 import type { OwnerRecord } from "../../src/runtime/types.js";
@@ -531,7 +531,7 @@ describe("sweep write surface", () => {
         root: scanRoot,
         adapterName: "scripted",
         // No frame: a refused run never adopts, so the adapter must never be asked for one.
-        createAdapter: () => new ScriptedAdapter([]),
+        createAdapter: () => new ScriptedAgent([]),
         maxRuns: 5,
         stopRequested: { requested: false },
         stdout: (line) => stdoutLines.push(line),
@@ -632,7 +632,7 @@ describe("sweep write surface", () => {
         root: scanRoot,
         adapterName: "scripted",
         // No frame: the run never adopts, so the adapter must never be asked for one.
-        createAdapter: () => new ScriptedAdapter([]),
+        createAdapter: () => new ScriptedAgent([]),
         maxRuns: 5,
         stopRequested: { requested: false },
         stdout: (line) => stdoutLines.push(line),
@@ -780,7 +780,7 @@ describe("sweep write surface", () => {
       const exitCode = await sweepRuns({
         root: scanRoot,
         adapterName: "scripted",
-        createAdapter: () => new ScriptedAdapter([successFrame()]),
+        createAdapter: () => new ScriptedAgent([successFrame()]),
         maxRuns: 5,
         stopRequested: { requested: false },
         stdout: (line) => stdoutLines.push(line),

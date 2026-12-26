@@ -6,7 +6,7 @@ import { dropUnreported } from "../../src/runtime/reportedDecisions.js";
 // Orca writes a run's ledger from the decisions its agent reported and a debug run's closing from its debug report; ccloop
 // only carries them. Why each case matters: a run must never fail because of what is inside them (C1), and an answer that
 // reports nothing must keep today's bytes, because saved-result recovery pins the hash of the normalized execution.
-const complete = { changedFiles: ["answer.txt"], diffPatch: "patch", commandOutputs: ["ran"], stdoutStderrLog: "ok" };
+const complete = { commandOutputs: ["ran"], stdoutStderrLog: "ok" };
 const partial = { ...complete, completionStatus: "partial", failureType: "error", failureMessage: "stopped" };
 const major = { question: "Retry inside the client or the caller?", chose: "caller", alternatives: [{ option: "client", why_not: "hides failures" }],
   because: "the caller owns the budget", undo: { how: "restore the retry loop in src/client.ts", cost: "small", blast_radius: "src/client.ts" },

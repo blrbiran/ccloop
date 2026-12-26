@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { ModelUsageV1 } from "../../control/usage.js";
-import { executeAnswerForm, executionShapeIssues, normalizeExecutionFinal } from "../executionNormalizer.js";
+import { EXECUTION_NORMALIZER_VERSION, executeAnswerForm, executionShapeIssues, normalizeExecutionFinal, type ExecutionDecoder } from "../executionNormalizer.js";
 import type { UsageEvidence } from "../types.js";
 import { phaseFinalAccepts, scanFinalMessage, verificationSchema, type PhaseResults } from "../codex/protocol.js";
 import { ompPhaseTools, type OmpPhase } from "./phasePrompt.js";
@@ -116,7 +116,7 @@ export class OmpPhaseFold {
   private wrongModel = false;
   private last: Record<string, unknown> | undefined;
 
-  constructor(private readonly phase: OmpPhase, private readonly expectedSelector: string) {
+  constructor(private readonly phase: OmpPhase, private readonly expectedSelector: string, private readonly decoder: ExecutionDecoder = EXECUTION_NORMALIZER_VERSION) {
     this.allowed = new Set(ompPhaseTools(phase));
   }
 
@@ -191,7 +191,7 @@ export class OmpPhaseFold {
     if (!text.trim()) throw Object.assign(new Error("omp-result-invalid"), { observedTokens: totals.total }, phase === "execute" ? { executeAnswer: executeAnswerForm(text, null) } : {});
     let result: unknown;
     if (phase === "execute") {
-      const normalized = normalizeExecutionFinal(text);
+      const normalized = normalizeExecutionFinal(text, this.decoder);
       if (normalized.status !== "available") {
         // Issues 125/158: the failure carries its normalization and a bounded detail; the error and its cause are unchanged.
         // *** ERRATUM (Orca tester #347, session 4389b15f, 2026-11-18): the error is unchanged; its cause is no longer --

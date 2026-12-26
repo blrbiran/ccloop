@@ -51,7 +51,7 @@ describe("partialOrigin (spec 2026-10-02 §5.1)", () => {
     const outcome = await runExecute(worktreePath, binDir);
     expect(outcome.code).toBe(0);
     expect(JSON.parse(outcome.stdout)).toMatchObject({
-      completionStatus: "partial", failureType: "error", changedFiles: ["written.txt"], partialOrigin: "runner",
+      completionStatus: "partial", failureType: "error", partialOrigin: "runner",
     });
   }, 20_000);
 
@@ -71,7 +71,7 @@ describe("partialOrigin (spec 2026-10-02 §5.1)", () => {
 });
 
 describe("the execute prompt names who runs the checks (spec 2026-10-02 §5.2, T12)", () => {
-  it("T12: lists the contract's required checks and tells claude not to report partial for a command it cannot run", () => {
+  it("T12: lists the contract's required checks and tells claude that a command it cannot run is not unfinished work", () => {
     const prompt = buildExecutorPrompt({
       attempt: 1, runDir: ".runs/demo", worktreePath: "/tmp/worktree", state: { status: "executing" },
       plan: { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] },
@@ -88,7 +88,7 @@ describe("the execute prompt names who runs the checks (spec 2026-10-02 §5.2, T
     expect(lines.slice(header + 1, header + 4)).toEqual([
       "- npm test",
       "- npm run typecheck",
-      "If you cannot run a command (for example it needs approval), do not report partial or error for that reason; deliver your changes and say in stdoutStderrLog which commands you could not run.",
+      "If you cannot run a command (for example it needs approval), that alone is not unfinished work; deliver your changes and say in stdoutStderrLog which commands you could not run.",
     ]);
   });
 });

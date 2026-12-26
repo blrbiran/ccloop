@@ -6,10 +6,9 @@
  * The tree is written through an index of its own (`git add -A`, `write-tree`), so untracked files are held as Git blobs
  * and a predecessor's uncommitted work survives byte for byte. Ignored files are neither recorded nor touched.
  */
-import { spawn } from "node:child_process";
-import { copyFile, lstat, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { lstat, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { changesBetween, git, indexPathOf, treeOf, withScratchIndex, type Change } from "../workspace/worktreeTree.js";
 
 export interface SetupTree {
   head: string;
@@ -22,61 +21,13 @@ export interface SetupTree {
 /** What restoreSetupTree answers when only the index differed. */
 export const SETUP_INDEX_ONLY = "(index)";
 
-const QUIET = ["-c", "core.hooksPath=/dev/null", "-c", "advice.addEmbeddedRepo=false"];
-
-function git(root: string, args: readonly string[], options: { index?: string; input?: string } = {}): Promise<string> {
-  return new Promise((done, reject) => {
-    const child = spawn("git", [...QUIET, ...args], {
-      cwd: root, stdio: ["pipe", "pipe", "pipe"],
-      env: options.index === undefined ? process.env : { ...process.env, GIT_INDEX_FILE: options.index },
-    });
-    const out: Buffer[] = [], err: Buffer[] = [];
-    child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
-    child.stderr.on("data", (chunk: Buffer) => err.push(chunk));
-    child.stdin.on("error", () => undefined); // git may exit before it reads
-    child.once("error", reject);
-    child.once("close", (code) => {
-      if (code === 0) done(Buffer.concat(out).toString("utf8"));
-      else reject(new Error(`git ${args[0]} exit=${code}: ${Buffer.concat(err).toString("utf8").trim().slice(0, 300)}`));
-    });
-    child.stdin.end(options.input ?? "");
-  });
-}
-
 const headOf = async (root: string): Promise<string> => `${(await git(root, ["rev-parse", "HEAD"])).trim()} ${(await git(root, ["rev-parse", "--symbolic-full-name", "HEAD"])).trim()}`;
-const indexPathOf = async (root: string): Promise<string> => resolve(root, (await git(root, ["rev-parse", "--git-path", "index"])).trim());
 const entriesOf = (root: string): Promise<string> => git(root, ["ls-files", "--stage", "-z"]);
-
-async function withScratchIndex<T>(work: (index: string) => Promise<T>): Promise<T> {
-  const scratch = await mkdtemp(join(tmpdir(), "ccloop-setup-tree-"));
-  try { return await work(join(scratch, "index")); } finally { await rm(scratch, { recursive: true, force: true }); }
-}
-
-/** The worktree as a Git tree: tracked and untracked files, no ignored ones. The real index is copied for its stat cache. */
-function treeOf(root: string, indexPath: string): Promise<string> {
-  return withScratchIndex(async (index) => {
-    await copyFile(indexPath, index).catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; });
-    await git(root, ["add", "-A"], { index });
-    return (await git(root, ["write-tree"], { index })).trim();
-  });
-}
 
 export async function recordSetupTree(root: string): Promise<SetupTree> {
   const indexPath = await indexPathOf(root);
   const index = await readFile(indexPath).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return null; throw error; });
   return { head: await headOf(root), entries: await entriesOf(root), tree: await treeOf(root, indexPath), index };
-}
-
-interface Change { status: string; mode: string; path: string }
-/** The paths that differ from `from` to `to`; `mode` is the one in `to`. */
-async function changesBetween(root: string, from: string, to: string): Promise<Change[]> {
-  const fields = (await git(root, ["diff-tree", "-r", "-z", "--no-renames", "--raw", from, to])).split("\0");
-  const changes: Change[] = [];
-  for (let at = 0; at + 1 < fields.length; at += 2) {
-    const [, mode, , , status] = fields[at]!.split(" ");
-    changes.push({ status: status!, mode: mode!, path: fields[at + 1]! });
-  }
-  return changes;
 }
 
 const isIgnoreFile = (path: string): boolean => path === ".gitignore" || path.endsWith("/.gitignore");

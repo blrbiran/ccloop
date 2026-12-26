@@ -6,6 +6,7 @@ import { buildVerifierPrompt } from "../../../src/runtime/claude/prompts.js";
 import { CodexAdapter } from "../../../src/runtime/codex/codexAdapter.js";
 import { codexFixture } from "./fixture.js";
 
+// decodeCodexResult keeps the execute shape of before 2026-12-26, which saved results replay.
 const core = { changedFiles: ["answer.txt"], diffPatch: "patch", commandOutputs: [], stdoutStderrLog: "log" };
 const events = '{"type":"turn.completed","usage":{"input_tokens":12,"output_tokens":3}}\n';
 const report = { schema: "task-result-v1", goal: "Set answer", completedWork: ["Changed answer"], conclusions: [], outputs: [{ path: "answer.txt", label: "Answer" }], limitations: [] };
@@ -93,7 +94,7 @@ describe("optional Codex execute explanation", () => {
     await writeFile(finals, JSON.stringify({ execute: kind === "whole" ? raw : 'Done.\n```json\n' + raw + '\n```' }));
     const adapter = new CodexAdapter({ ...f.config, command: [...f.config.command, finals] });
     const answer = await adapter.execute(f.context);
-    expect(answer).toMatchObject({ ...core, tokenUsage: 15 });
+    expect(answer).toMatchObject({ commandOutputs: [], stdoutStderrLog: "log", tokenUsage: 15 });
     expect(Buffer.byteLength(JSON.stringify(answer), "utf8")).toBeLessThan(70000);
     expect((await readFile(f.marker + '.calls', 'utf8')).trim().split('\n')).toEqual(['execute']);
   });

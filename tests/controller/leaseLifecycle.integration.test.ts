@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createStopRequestSignal, runLoop, runLoopFromState, createLeaseLossSignal } from "../../src/controller/runLoop.js";
 import { resumeLoop } from "../../src/controller/resumeLoop.js";
 import { checkRunLease } from "../../src/controller/leaseGate.js";
-import { ScriptedAdapter } from "../../src/runtime/scriptedAdapter.js";
+import { ScriptedAgent } from "../scriptedAgent.js";
 import { LEASE_AFFIRM_THROTTLE_MS, LEASE_TTL_MS, RunLeaseHeldError, RunLeaseLostError } from "../../src/ownership/lease.js";
 import { buildProcessInstanceId } from "../../src/runtime/processIdentity.js";
 import { startLeaseHeartbeat } from "../../src/controller/leaseHeartbeat.js";
@@ -164,7 +164,7 @@ describe("lease heartbeat lifecycle", () => {
     const contract = createContract(repoPath);
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
 
-    const finalState = await runLoop(contract, runDir, new ScriptedAdapter([successFrame()]));
+    const finalState = await runLoop(contract, runDir, new ScriptedAgent([successFrame()]));
     expect(finalState.status).toBe("succeeded");
 
     const owner = JSON.parse(await readFile(join(runDir, "owner-record.json"), "utf8"));
@@ -211,7 +211,7 @@ describe("lease heartbeat lifecycle", () => {
 
       // The decisive assertion of this test's premise: the loop THREW, rather than returning a
       // terminal state as it does for every adapter failure.
-      await expect(observedRunLoop(contract, runDir, new ScriptedAdapter([successFrame()])))
+      await expect(observedRunLoop(contract, runDir, new ScriptedAgent([successFrame()])))
         .rejects.toThrow("loop-state.json write failed");
 
       const owner = JSON.parse(await readFile(join(runDir, "owner-record.json"), "utf8"));
@@ -231,7 +231,7 @@ describe("lease heartbeat lifecycle", () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     await seedEligibleRun(runDir, contract, 1);
 
-    await resumeLoop(runDir, new ScriptedAdapter([successFrame()]));
+    await resumeLoop(runDir, new ScriptedAgent([successFrame()]));
 
     const owner = JSON.parse(await readFile(join(runDir, "owner-record.json"), "utf8"));
     expect(owner.leaseAffirmedAt).toBeNull();
@@ -259,7 +259,7 @@ describe("lease heartbeat lifecycle", () => {
     const stopRequested = createStopRequestSignal();
     stopRequested.requested = true;
 
-    const stopped = await resumeLoop(runDir, new ScriptedAdapter([successFrame()]), { stopRequested });
+    const stopped = await resumeLoop(runDir, new ScriptedAgent([successFrame()]), { stopRequested });
 
     // Premise, without which every assertion below would hold for a run that simply finished:
     // the loop returned at the boundary, non-terminal, having launched no attempt.
@@ -278,7 +278,7 @@ describe("lease heartbeat lifecycle", () => {
     expect(gate.kind).toBe("no_lease");
 
     // And the whole gate, not just the lease half: the same directory resumes and completes.
-    const resumed = await resumeLoop(runDir, new ScriptedAdapter([successFrame()]));
+    const resumed = await resumeLoop(runDir, new ScriptedAgent([successFrame()]));
     expect(resumed.status).toBe("succeeded");
   });
 
@@ -317,7 +317,7 @@ describe("lease heartbeat lifecycle", () => {
       const stopped = await runLoopFromState(
         contract,
         runDir,
-        new ScriptedAdapter([successFrame()]),
+        new ScriptedAgent([successFrame()]),
         planningRunState(contract),
         heartbeat,
         leaseLoss,
@@ -380,7 +380,7 @@ describe("lease heartbeat lifecycle", () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
 
     // A rejecting-then-retrying script gives the loop a second attempt to reach.
-    const adapter = new ScriptedAdapter([rejectFrame(), successFrame()]);
+    const adapter = new ScriptedAgent([rejectFrame(), successFrame()]);
 
     const rotated = {
       runId: "task-1",
@@ -394,7 +394,7 @@ describe("lease heartbeat lifecycle", () => {
     };
 
     // A hand-written wrapper, not the Proxy the brief offers as its default mechanism: a
-    // Proxy trap detaches `this` when it forwards the call, and ScriptedAdapter#verify reads
+    // Proxy trap detaches `this` when it forwards the call, and ScriptedAgent#verify reads
     // `this.currentFrame` — so the trapped call throws. This wrapper delegates by calling the
     // scripted adapter as a bound method instead, then rotates the owner record afterward.
     //
@@ -1766,7 +1766,7 @@ describe("lease heartbeat lifecycle", () => {
     const finalState = await runLoopFromState(
       contract,
       runDir,
-      new ScriptedAdapter([successFrame()]),
+      new ScriptedAgent([successFrame()]),
       planningRunState(contract),
       heartbeat,
     );
@@ -1807,7 +1807,7 @@ describe("lease heartbeat lifecycle", () => {
     const contract = createContract(repoPath);
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const phases: string[] = [];
-    const scripted = new ScriptedAdapter([successFrame()]);
+    const scripted = new ScriptedAgent([successFrame()]);
     // Records the phase before delegating, so a phase that runs is recorded even if it throws.
     const adapter = {
       plan: (context: unknown) => {

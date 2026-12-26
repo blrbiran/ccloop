@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanupAttemptWorkspaceBestEffort, createLeaseLossSignal, createStopRequestSignal, parseChangedPathsFromGitStatus, runLoop, runLoopFromState } from "../../src/controller/runLoop.js";
+import { cleanupAttemptWorkspaceBestEffort, createLeaseLossSignal, createStopRequestSignal, runLoop, runLoopFromState } from "../../src/controller/runLoop.js";
 import { createAttemptWorkspace } from "../../src/workspace/worktreeManager.js";
 import { initializeRunFiles, writeOwnerRecord } from "../../src/persistence/fileStore.js";
 import { RunHeartbeatStoppedError, RunLeaseLostError } from "../../src/ownership/lease.js";
@@ -12,7 +12,7 @@ import type { LeaseHeartbeat } from "../../src/controller/leaseHeartbeat.js";
 import { evaluateResumeEligibility, resumeLoop } from "../../src/controller/resumeLoop.js";
 import { ClaudeAgentAdapter } from "../../src/runtime/claude/claudeAgentAdapter.js";
 import type { LoopContract } from "../../src/contract/schema.js";
-import { ScriptedAdapter } from "../../src/runtime/scriptedAdapter.js";
+import { ScriptedAgent } from "../scriptedAgent.js";
 import { buildProcessInstanceId } from "../../src/runtime/processIdentity.js";
 import { evaluateRunBoundary } from "../../src/stop/stopController.js";
 import type { AttemptContext, OwnerRecord, OwnerTransferRecord, ReconciliationRecord, RuntimeAdapter, VerificationResult } from "../../src/runtime/types.js";
@@ -236,34 +236,13 @@ describe("evaluateRunBoundary", () => {
   });
 });
 
-describe("parseChangedPathsFromGitStatus", () => {
-  it("returns destination paths for rename and copy porcelain -z records", () => {
-    const statusOutput = [
-      "R  renamed file.ts",
-      "original file.ts",
-      "C  copied file.ts",
-      "source file.ts",
-      " M modified.ts",
-      '?? quote "name".ts',
-      "",
-    ].join("\0");
-
-    expect(parseChangedPathsFromGitStatus(statusOutput)).toEqual([
-      "renamed file.ts",
-      "copied file.ts",
-      "modified.ts",
-      'quote "name".ts',
-    ]);
-  });
-});
-
 describe("runLoop", () => {
   it("succeeds when verification approves", async () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const contract = createContract(repoPath);
 
-    const adapter = new ScriptedAdapter([
+    const adapter = new ScriptedAgent([
       {
         plan: { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] },
         execution: { changedFiles: ["src/index.ts"], diffPatch: "diff --git a/src/index.ts b/src/index.ts", commandOutputs: ["edited"], stdoutStderrLog: "ok" },
@@ -299,7 +278,8 @@ describe("runLoop", () => {
     const attemptWorktreePath = join(runDir, "worktrees", "attempt-1");
 
     const firstAdapter: RuntimeAdapter = executeOnlyAdapter({
-      async execute() {
+      async execute(context) {
+        await writeFile(join(context.worktreePath, "src", "index.ts"), "export const value = 2;\n");
         return editedSourceExecution();
       },
     });
@@ -560,7 +540,7 @@ describe("runLoop", () => {
       },
     };
 
-    const adapter = new ScriptedAdapter([
+    const adapter = new ScriptedAgent([
       {
         plan: { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] },
         execution: { changedFiles: ["src/index.ts"], diffPatch: "diff --git a/src/index.ts b/src/index.ts", commandOutputs: ["edited"], stdoutStderrLog: "ok" },
@@ -602,7 +582,8 @@ describe("runLoop", () => {
       async plan() {
         return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
       },
-      async execute() {
+      async execute(context) {
+        await writeFile(join(context.worktreePath, "src", "index.ts"), "export const value = 2;\n");
         return editedSourceExecution();
       },
       async verify() {
@@ -647,7 +628,8 @@ describe("runLoop", () => {
       async plan() {
         return { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] };
       },
-      async execute() {
+      async execute(context) {
+        await writeFile(join(context.worktreePath, "src", "index.ts"), "export const value = 2;\n");
         return {
           changedFiles: ["src/index.ts"],
           diffPatch: "diff --git a/src/index.ts b/src/index.ts",
@@ -716,7 +698,7 @@ describe("runLoop", () => {
 
     try {
       const { runLoop: observedRunLoop } = await import("../../src/controller/runLoop.js");
-      const adapter = new ScriptedAdapter([
+      const adapter = new ScriptedAgent([
         {
           plan: { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] },
           execution: { changedFiles: ["src/index.ts"], diffPatch: "diff --git a/src/index.ts b/src/index.ts", commandOutputs: ["edited"], stdoutStderrLog: "fail" },
@@ -782,6 +764,7 @@ describe("runLoop", () => {
           planSummary: context.plan?.summary,
           executionChangedFiles: context.execution?.changedFiles,
         });
+        await writeFile(join(context.worktreePath, "src", "index.ts"), "export const value = 2;\n");
         return editedSourceExecution();
       },
       async verify(context) {
@@ -854,7 +837,7 @@ describe("runLoop", () => {
     };
     const attemptWorktreePath = join(runDir, "worktrees", "attempt-1");
 
-    const adapter = new ScriptedAdapter([
+    const adapter = new ScriptedAgent([
       {
         plan: { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] },
         execution: { changedFiles: ["src/index.ts"], diffPatch: "diff --git a/src/index.ts b/src/index.ts", commandOutputs: ["edited"], stdoutStderrLog: "ok" },
@@ -1544,7 +1527,7 @@ describe("runLoop", () => {
   it("refuses to write a terminal succeeded status into a run a different owner holds", async () => {
     const repoPath = await createRepo();
     const contract = createContract(repoPath);
-    const adapter = new ScriptedAdapter([successFrame()]);
+    const adapter = new ScriptedAgent([successFrame()]);
 
     await expectForeignOwnersRunLeftResumable(
       await observeTerminalWriteAgainstForeignOwner(contract, adapter),
@@ -1592,7 +1575,7 @@ describe("runLoop", () => {
 
     // The pauseOn route, copied from "blocks for human input when approval also hits a pauseOn
     // gate": verification approves but raises a pause signal the contract gates on.
-    const adapter = new ScriptedAdapter([
+    const adapter = new ScriptedAgent([
       {
         ...successFrame(),
         verification: { ...successFrame().verification, pauseSignals: ["needs-human-review"] },
@@ -1656,7 +1639,7 @@ describe("runLoop", () => {
 
     try {
       const { runLoopFromState: observedRunLoopFromState } = await import("../../src/controller/runLoop.js");
-      const adapter = new ScriptedAdapter([
+      const adapter = new ScriptedAgent([
         {
           plan: { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] },
           execution: {
@@ -1824,7 +1807,7 @@ describe("runLoop", () => {
         evidence: ["FAIL"],
       },
     };
-    const scripted = new ScriptedAdapter([rejectFrame, successFrame()]);
+    const scripted = new ScriptedAgent([rejectFrame, successFrame()]);
     // plan is the first adapter call of every attempt, so counting it counts attempts entered —
     // and each one is a real (paid) model call in production.
     let planCalls = 0;
@@ -1874,7 +1857,7 @@ describe("runLoop", () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const contract = createContract(repoPath);
 
-    const adapter = new ScriptedAdapter([
+    const adapter = new ScriptedAgent([
       {
         plan: { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] },
         execution: {
@@ -2271,7 +2254,7 @@ describe("runLoop", () => {
         JSON.stringify({ ...crashedLoopState, status: "executing", stopReason: null }, null, 2),
       );
 
-      const resumedAdapter = new ScriptedAdapter([
+      const resumedAdapter = new ScriptedAgent([
         {
           plan: { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] },
           execution: { changedFiles: [], diffPatch: "", commandOutputs: [], stdoutStderrLog: "" },
@@ -3657,7 +3640,8 @@ describe("runLoop", () => {
       async plan() {
         return { summary: "touch denylisted file", primaryTargetPaths: ["secret.txt"] };
       },
-      async execute() {
+      async execute(context) {
+        await writeFile(join(context.worktreePath, "secret.txt"), "secret\n");
         return {
           completionStatus: "partial",
           failureType: "error",
@@ -4108,7 +4092,7 @@ describe("runLoop", () => {
     const timestamps = [1_000, 1_000, 1_000, 1_000, 1_000, 1_600];
     const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => timestamps.shift() ?? 1_600);
 
-    const adapter = new ScriptedAdapter([
+    const adapter = new ScriptedAgent([
       {
         plan: { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"], tokenUsage: 400 },
         execution: {
@@ -4185,7 +4169,7 @@ describe("runLoop", () => {
 
     try {
       const { runLoop: observedRunLoop } = await import("../../src/controller/runLoop.js");
-      const adapter = new ScriptedAdapter([
+      const adapter = new ScriptedAgent([
         {
           plan: { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] },
           execution: {
@@ -4251,7 +4235,7 @@ describe("runLoop", () => {
 
     try {
       const { runLoop: observedRunLoop } = await import("../../src/controller/runLoop.js");
-      const adapter = new ScriptedAdapter([
+      const adapter = new ScriptedAgent([
         {
           plan: { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] },
           execution: {
@@ -4439,7 +4423,7 @@ describe("runLoop", () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const contract = createContract(repoPath);
 
-    const adapter = new ScriptedAdapter([
+    const adapter = new ScriptedAgent([
       {
         plan: { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] },
         execution: { changedFiles: ["src/index.ts"], diffPatch: "diff --git a/src/index.ts b/src/index.ts", commandOutputs: ["edited"], stdoutStderrLog: "fail" },
@@ -4480,9 +4464,9 @@ describe("runLoop", () => {
     const contract = createContract(repoPath);
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
 
-    await runLoop(contract, runDir, new ScriptedAdapter([successFrame()]));
+    await runLoop(contract, runDir, new ScriptedAgent([successFrame()]));
 
-    await expect(runLoop(contract, runDir, new ScriptedAdapter([successFrame()]))).rejects.toThrow(
+    await expect(runLoop(contract, runDir, new ScriptedAgent([successFrame()]))).rejects.toThrow(
       /already contains prior run data/,
     );
   });
@@ -4494,7 +4478,7 @@ describe("runLoop", () => {
     const contract = createContract(repoPath);
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
 
-    await runLoop(contract, runDir, new ScriptedAdapter([successFrame()]));
+    await runLoop(contract, runDir, new ScriptedAgent([successFrame()]));
 
     const types = await readEventTypes(runDir);
     expect(types[0]).toBe("loop_planning");
@@ -4535,7 +4519,7 @@ describe("runLoop", () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     const runId = basename(runDir);
 
-    const finalState = await runLoop(contract, runDir, new ScriptedAdapter([
+    const finalState = await runLoop(contract, runDir, new ScriptedAgent([
       {
         plan: { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] },
         execution: { changedFiles: ["src/index.ts"], diffPatch: "diff --git a/src/index.ts b/src/index.ts", commandOutputs: ["edited"], stdoutStderrLog: "fail" },
@@ -4572,7 +4556,7 @@ describe("rejectOn is the verifier's judgment, not a search over evidence", () =
   it("an approving agent verifier that quotes the rule, or names it alone, still succeeds", async () => {
     const contract = createContract(await createRepo()); // rejectOn ["tests fail"], requiredChecks ["true"]
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const adapter = new ScriptedAdapter([frame({ evidence: ["no failures, so tests fail does not apply", "tests fail"] })]);
+    const adapter = new ScriptedAgent([frame({ evidence: ["no failures, so tests fail does not apply", "tests fail"] })]);
     const finalState = await runLoop(contract, runDir, adapter);
     expect(finalState.status).toBe("succeeded");
     expect(finalState.attemptsUsed).toBe(1);
@@ -4584,7 +4568,7 @@ describe("rejectOn is the verifier's judgment, not a search over evidence", () =
     const contract: LoopContract = { ...base, verification: { ...base.verification, verifierType: "command", requiredChecks: ["printf 'tests\\040fail\\n'"] } };
     expect(contract.verification.requiredChecks[0]).not.toContain("tests fail");
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const adapter = new ScriptedAdapter([frame({ evidence: [] })]);
+    const adapter = new ScriptedAgent([frame({ evidence: [] })]);
     const finalState = await runLoop(contract, runDir, adapter);
     expect(finalState.status).toBe("succeeded");
   });
@@ -4593,7 +4577,7 @@ describe("rejectOn is the verifier's judgment, not a search over evidence", () =
     const base = createContract(await createRepo());
     const contract: LoopContract = { ...base, executionPolicy: { ...base.executionPolicy, maxAttempts: 1 } };
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const adapter = new ScriptedAdapter([frame({ approved: false, rejectCategory: "tests-red", safeToRetry: true, evidence: ["tests fail"] })]);
+    const adapter = new ScriptedAgent([frame({ approved: false, rejectCategory: "tests-red", safeToRetry: true, evidence: ["tests fail"] })]);
     const finalState = await runLoop(contract, runDir, adapter);
     expect(finalState.status).not.toBe("succeeded");
     expect(await verifyRecord(runDir)).toMatchObject({ approved: false, rejectCategory: "tests-red", safeToRetry: true });
@@ -4603,7 +4587,7 @@ describe("rejectOn is the verifier's judgment, not a search over evidence", () =
     const base = createContract(await createRepo());
     const contract: LoopContract = { ...base, executionPolicy: { ...base.executionPolicy, maxAttempts: 1 }, verification: { ...base.verification, evidenceRequired: ["coverage report"] } };
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const adapter = new ScriptedAdapter([frame({ evidence: ["looks good"] })]);
+    const adapter = new ScriptedAgent([frame({ evidence: ["looks good"] })]);
     const finalState = await runLoop(contract, runDir, adapter);
     expect(finalState.status).not.toBe("succeeded");
     expect(await verifyRecord(runDir)).toMatchObject({ approved: false, rejectCategory: "missing-required-evidence" });

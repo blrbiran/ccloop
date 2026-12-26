@@ -1,3 +1,4 @@
+import { CLAUDE_EXECUTE_SCHEMA } from "../../fixtures/claudeExecuteSchema.js";
 import { spawn } from "node:child_process";
 import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -69,26 +70,13 @@ describe("what the claude phase runner hands the claude CLI (Orca paid claude ro
     }
   });
 
-  it("still lets claude answer execute with a well-formed partial outcome", async () => {
-    const partial = { ...complete, completionStatus: "partial", failureType: "timeout", failureMessage: "ran out of time" };
+  it("asks execute for no file list, no patch and no completion status, and hands on what claude left unfinished", async () => {
+    const partial = { ...complete, unfinished: "the docs: the generator is missing" };
     const w = await world(partial);
     const result = await runPhase(w, "execute");
     expect(result.code, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject(partial);
-  });
-
-  it("refuses a partial execute answer that lacks its failure type or message, which the flat schema can no longer refuse", async () => {
-    for (const broken of [
-      { ...complete, completionStatus: "partial", failureMessage: "m" },
-      { ...complete, completionStatus: "partial", failureType: "error" },
-      { ...complete, failureType: "error", failureMessage: "m" },
-    ]) {
-      const w = await world(broken);
-      const result = await runPhase(w, "execute");
-      expect(result.code).toBe(1);
-      expect(result.stdout).toBe("");
-      expect(result.stderr).toContain("claude-execute-partial-incomplete");
-    }
+    expect(JSON.stringify((JSON.parse(await readFile(w.seen, "utf8")) as { schema: unknown }).schema)).toBe(CLAUDE_EXECUTE_SCHEMA);
   });
 
   it("closes claude's stdin at once, since the prompt is an argument", async () => {

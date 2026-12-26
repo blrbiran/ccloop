@@ -34,13 +34,3 @@ export async function worktreeHead(root: string): Promise<string> {
   const { stdout } = await execFileAsync("git", ["rev-parse", "HEAD"], { cwd: root, maxBuffer: 1024 });
   return stdout.trim();
 }
-
-/** Actual Git-visible paths after execute; the agent's `changedFiles` is never the authority for this list. */
-export async function observedChangedPaths(root: string): Promise<string[]> {
-  const [tracked, untracked] = await Promise.all([
-    // --no-renames reports both the deleted source and the added destination.
-    execFileAsync("git", ["diff", "--name-only", "--no-renames", "-z", "HEAD"], { cwd: root, maxBuffer: OUTPUT_LIMIT }),
-    execFileAsync("git", ["ls-files", "--others", "--exclude-standard", "-z"], { cwd: root, maxBuffer: OUTPUT_LIMIT }),
-  ]);
-  return [...new Set([...tracked.stdout.split("\0"), ...untracked.stdout.split("\0")].filter(Boolean))].sort();
-}

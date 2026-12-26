@@ -33,9 +33,7 @@ if(mode==="plan-untracked" && systemPrompt.includes("planning phase"))writeFileS
 if(mode==="verify-mutates" && systemPrompt.includes("verification phase"))writeFileSync("answer.txt","0\\n");
 if(systemPrompt.includes("execution phase")){
   writeFileSync("answer.txt","42\\n");
-  result={changedFiles:["answer.txt"],diffPatch:"",commandOutputs:[],stdoutStderrLog:"changed answer"};
-  if(mode==="reports-ignored")result.changedFiles.push(".wolf/memory.md");
-  if(mode==="omits-a-file")writeFileSync("forgotten.txt","x\\n");
+  result={commandOutputs:[],stdoutStderrLog:"changed answer"};
 }else if(systemPrompt.includes("verification phase")){
   result={approved:true,rejectCategory:"",primaryTargetPaths:["answer.txt"],failingCommand:null,safeToRetry:false,evidence:["answer is 42"],pauseSignals:[],stopSignals:[]};
 }else result={summary:"Edit answer.txt once",primaryTargetPaths:["answer.txt"]};
@@ -90,28 +88,13 @@ describe("OMP runtime phase", () => {
     expect(observed.systemPrompt).toContain("planning phase");
   });
 
-  // Orca #111: the path policy and the verifier judge `changedFiles`, so these two pin that the list they get is git's.
-  it("keeps a finished attempt whose agent also reported a file git does not see, judged on git's list", async () => {
-    const f = await fixture("reports-ignored");
-    const execution = await ompDescriptor.createAdapter(f.config).execute(f.context);
-    expect(execution!.changedFiles).toEqual(["answer.txt"]);
-    expect(JSON.parse(await readFile(join(f.context.runDir, "changed-files-difference.json"), "utf8"))).toEqual({ actual: ["answer.txt"], reported: ["answer.txt", ".wolf/memory.md"] });
-  });
-
-  it("puts a file the agent forgot to report in front of the path policy instead of letting it pass unseen", async () => {
-    const f = await fixture("omits-a-file");
-    const execution = await ompDescriptor.createAdapter(f.config).execute(f.context);
-    expect(execution!.changedFiles).toEqual(["answer.txt", "forgotten.txt"]);
-    expect(JSON.parse(await readFile(join(f.context.runDir, "changed-files-difference.json"), "utf8"))).toEqual({ actual: ["answer.txt", "forgotten.txt"], reported: ["answer.txt"] });
-  });
-
   it("executes only the attempt's allowed file and then verifies it as separate phases", async () => {
     const f = await fixture();
     const adapter = ompDescriptor.createAdapter(f.config);
     const execution = await adapter.execute(f.context);
-    expect(execution).toMatchObject({ changedFiles: ["answer.txt"], tokenUsage: 14 });
+    expect(execution).toMatchObject({ stdoutStderrLog: "changed answer", tokenUsage: 14 });
     expect(await readFile(join(f.repo, "answer.txt"), "utf8")).toBe("42\n");
-    const verification = await adapter.verify({ ...f.context, execution: execution! });
+    const verification = await adapter.verify({ ...f.context, execution: { ...execution!, changedFiles: ["answer.txt"], diffPatch: "" } });
     expect(verification).toMatchObject({ approved: true, tokenUsage: 14, evidence: ["answer is 42"] });
   });
 
@@ -126,7 +109,7 @@ describe("OMP runtime phase", () => {
     const adapter = ompDescriptor.createAdapter(f.config);
     const execution = await adapter.execute(f.context);
     expect(await readFile(join(f.repo, "answer.txt"), "utf8")).toBe("42\n");
-    await expect(adapter.verify({ ...f.context, execution: execution! })).rejects.toThrow("omp-read-only-phase-mutated");
+    await expect(adapter.verify({ ...f.context, execution: { ...execution!, changedFiles: ["answer.txt"], diffPatch: "" } })).rejects.toThrow("omp-read-only-phase-mutated");
     expect(await readFile(join(f.repo, "answer.txt"), "utf8")).toBe("0\n");
   });
 

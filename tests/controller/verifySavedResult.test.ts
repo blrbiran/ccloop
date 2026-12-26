@@ -97,7 +97,7 @@ it('enforces actual published Git changes even when the original Agent reports n
  const f=await savedRecoveryFixture('hidden');try{
   let entered=0,calls=0;
   const state=await runLoop(f.input.work.contract,f.runDir,{plan:async()=>{throw Error('plan replay');},execute:async()=>{throw Error('execute replay');},verify:async()=>{calls++;return {...verified,tokenUsage:7};}},{savedResultRecovery:f.input,onRecoveryAttemptEntered:async()=>{entered++;}} as any);
-  expect(f.normalized.changedFiles).toEqual([]);expect(state.status).toBe('blocked_waiting_human');expect(calls).toBe(0);expect(state.attemptsUsed).toBe(1);expect(entered).toBe(1);
+  expect(f.normalized).toMatchObject({changedFiles:[]});expect(state.status).toBe('blocked_waiting_human');expect(calls).toBe(0);expect(state.attemptsUsed).toBe(1);expect(entered).toBe(1);
  }finally{await rm(f.root,{recursive:true,force:true});}
 },30000);
 it('runs real verification of a strictly valid saved partial without interpreting its reported timeout as a new timeout',async()=>{

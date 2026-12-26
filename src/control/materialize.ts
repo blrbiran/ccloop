@@ -1,3 +1,4 @@
+import { copyIndex } from "../workspace/worktreeTree.js";
 import { parseKnownWorkUsageLedger } from "./usage.js";
 import { tokenPolicySchema } from "../budget/tokenPolicy.js";
 import { evaluateStopDecision } from "../stop/stopController.js";
@@ -205,7 +206,7 @@ async function materializeSnapshotV2(repoPath:string,runDir:string,attempt:numbe
   if(snapshot.head!==snapshot.attempt)await git(worktreePath,["reset","-q","--mixed",snapshot.head]);
   if(await git(worktreePath,["rev-parse","HEAD"])!==snapshot.head)fail("control-resume-head-mismatch");
   let index=await git(worktreePath,["rev-parse","--git-path","index"]);if(!isAbsolute(index))index=join(worktreePath,index);
-  await writePrivate(temp,await readFile(index));
+  await copyIndex(index,temp);await chmod(temp,0o600);
   const env={...process.env,GIT_INDEX_FILE:temp};await git(worktreePath,["add","-A"],env);
   if(await git(worktreePath,["write-tree"],env)!==snapshot.tree)fail("control-resume-tree-mismatch");
   return {worktreePath};

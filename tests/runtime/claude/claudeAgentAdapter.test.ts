@@ -330,9 +330,7 @@ describe("ClaudeAgentAdapter, the execute result written after a stop (consolida
     await waitFor(`${f.marker}.wrote`);
     abort.abort();
     const result = await running;
-    expect(result).toMatchObject({ completionStatus: "partial", failureType: "timeout", changedFiles: ["partial.txt"] });
-    expect(result!.diffPatch).toContain("diff --git a/partial.txt b/partial.txt");
-    expect(result!.diffPatch.length).toBeGreaterThan(350_000);
+    expect(result).toMatchObject({ completionStatus: "partial", failureType: "timeout", partialOrigin: "runner" });
     // No observation (no stream event was emitted): tokenUsage stays absent, never 0 (spec §5.2).
     expect("tokenUsage" in result!).toBe(false);
   }, 20_000);
@@ -352,7 +350,7 @@ describe("ClaudeAgentAdapter, the execute result written after a stop (consolida
     }, { timeout: 10_000 }).toBe(true);
     abort.abort();
     const result = await running;
-    expect(result).toMatchObject({ completionStatus: "partial", changedFiles: ["partial.txt"] });
+    expect(result).toMatchObject({ completionStatus: "partial", partialOrigin: "runner" });
     expect(result!.tokenUsage).toBe(1109);
   }, 20_000);
 
@@ -369,7 +367,7 @@ describe("ClaudeAgentAdapter, the execute result written after a stop (consolida
     await waitFor(`${f.marker}.wrote`);
     abort.abort();
     const result = await running;
-    expect(result).toMatchObject({ completionStatus: "partial", changedFiles: ["partial.txt"] });
+    expect(result).toMatchObject({ completionStatus: "partial", partialOrigin: "runner" });
     const { pid } = JSON.parse(await readFile(f.marker, "utf8")) as { pid: number };
     await expect.poll(() => alive(pid), { timeout: 2_000 }).toBe(false);
   }, 30_000);
@@ -411,7 +409,7 @@ describe("ClaudeAgentAdapter, the execute result written after a stop (consolida
   it("rewritten (R5) from SubprocessClaudeAdapter's partial-outcome criterion: a runner that fails during execute returns its partial", async () => {
     const f = await fixture("write-then-fail");
     const result = await new ClaudeAgentAdapter(f.config).execute(f.context);
-    expect(result).toMatchObject({ completionStatus: "partial", failureType: "error", changedFiles: ["partial.txt"] });
+    expect(result).toMatchObject({ completionStatus: "partial", failureType: "error", partialOrigin: "runner" });
   }, 20_000);
 
   it("a complete answer written after a stop is returned for execute", async () => {
@@ -423,7 +421,7 @@ describe("ClaudeAgentAdapter, the execute result written after a stop (consolida
     await waitForRunnerInnerExit(lifecycle, 0, null);
     abort.abort();
     const result = await running;
-    expect(result).toMatchObject({ changedFiles: ["answer.txt"] });
+    expect(result).toMatchObject({ commandOutputs: ["changed answer"] });
     expect("completionStatus" in result!).toBe(false);
   }, 20_000);
 
@@ -464,7 +462,7 @@ describe("ClaudeAgentAdapter, the execute result written after a stop (consolida
     await waitForRunnerInnerExit(lifecycle, 0, null);
     abort.abort();
     const result = await running;
-    expect(result).toMatchObject({ changedFiles: ["answer.txt"], tokenUsage: 15 });
+    expect(result).toMatchObject({ commandOutputs: ["changed answer"], tokenUsage: 15 });
     expect(result).not.toHaveProperty("completionStatus");
   }, 20_000);
 
@@ -519,7 +517,7 @@ describe("Claude execute shares the strict result contract", () => {
     const report = { schema: "task-result-v1", goal: "ship", completedWork: ["done"] };
     await writeFile(`${f.marker}.reported.json`, JSON.stringify({ taskResult: report }));
     const result = await new ClaudeAgentAdapter(f.config).execute(f.context);
-    expect(result).toMatchObject({ changedFiles: ["answer.txt"], taskResult: report, tokenUsage: 15 });
+    expect(result).toMatchObject({ commandOutputs: ["changed answer"], taskResult: report, tokenUsage: 15 });
     expect(result!.usageEvidence).toBeDefined();
   });
 });

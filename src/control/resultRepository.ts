@@ -1,5 +1,6 @@
+import { copyIndex } from "../workspace/worktreeTree.js";
 import { execFile } from "node:child_process";
-import { access, cp, copyFile, lstat, mkdir, readdir, realpath, rm } from "node:fs/promises";
+import { access, cp, lstat, mkdir, readdir, realpath, rm } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import { codexSkillsPendingPath } from "../runtime/codex/codexSkills.js";
@@ -58,7 +59,7 @@ async function copyLiveWorkspace(source: string, destination: string, skipIgnore
   if (!isAbsolute(sourceIndex)) sourceIndex = resolve(source, sourceIndex);
   let destinationGit = await git(destination, "rev-parse", "--git-dir");
   if (!isAbsolute(destinationGit)) destinationGit = resolve(destination, destinationGit);
-  await copyFile(await realpath(sourceIndex), join(await realpath(destinationGit), "index"));
+  await copyIndex(await realpath(sourceIndex), join(await realpath(destinationGit), "index"));
 }
 
 export async function materializeResultRepository(

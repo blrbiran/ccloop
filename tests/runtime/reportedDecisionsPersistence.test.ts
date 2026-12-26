@@ -67,12 +67,23 @@ describe("criterion 1: every kind persists the reported decisions and debug in a
     const { f } = await run("claude");
     const argv = (await readFile(`${f.marker}.argv`, "utf8")).trim().split("\n").map((line) => JSON.parse(line) as string[]);
     const schemas = argv.map((args) => JSON.parse(args[args.indexOf("--json-schema") + 1]!) as { properties: Record<string, unknown>; required: string[] });
-    const execute = schemas.filter((schema) => schema.properties.changedFiles !== undefined);
+    const execute = schemas.filter((schema) => schema.properties.commandOutputs !== undefined);
     expect(execute).toHaveLength(1);
     expect(execute[0]!.properties.decisions).toEqual({});
     expect(execute[0]!.properties.debug).toEqual({});
     expect(execute[0]!.required).not.toContain("decisions");
     expect(execute[0]!.required).not.toContain("debug");
+  });
+});
+
+// I2 of spec 2026-12-26-observed-execution-design.md: no fake reports a path or a patch.
+describe("every kind's execution.json and diff.patch hold what git shows", { timeout: 60_000 }, () => {
+  it.each(["codex", "claude", "omp"] as const)("%s", async (kind) => {
+    const { f, state, execution } = await run(kind);
+    expect(state.status).toBe("succeeded");
+    expect(execution.changedFiles).toEqual(["answer.txt"]);
+    expect(execution.diffPatch).toContain("+++ b/answer.txt");
+    expect(await readFile(join(f.runDir, "attempts", "1", "diff.patch"), "utf8")).toContain("+42");
   });
 });
 

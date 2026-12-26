@@ -99,13 +99,6 @@ describe("per-repository path policy (C4)", () => {
     expect(state.pathPolicyMisses).toBeUndefined();
   }, 30_000);
 
-  it("does not authorize a path that only the executor reported and Git did not observe", async () => {
-    const contract = createContract(await createRepo(), ["true"]);
-    const state = await runLoop(contract, await runDirOf(), adapterWriting({ reported: ["docs/fabricated.txt"] }));
-    expect(state.stopReason).toBe("allowlist miss: docs/fabricated.txt");
-    expect(state.pathPolicyMisses).toBeUndefined();
-  }, 30_000);
-
   it("an extra-repo write inside that repo's own allowlist passes and is observed", async () => {
     const { contract } = await multiRepoWorld([{ key: "lib" }]);
     const runDir = await runDirOf();
@@ -135,11 +128,13 @@ describe("per-repository path policy (C4)", () => {
     expect(state.stopReason).toBe("max files exceeded: 3");
   }, 30_000);
 
-  it("a single-repo contract still judges the executor's changedFiles", async () => {
-    const contract = createContract(await createRepo(), ["true"]);
-    const state = await runLoop(contract, await runDirOf(), adapterWriting({ reported: ["docs/not-written.txt"] }));
-    expect(state.status).toBe("blocked_waiting_human");
-    expect(state.stopReason).toBe("allowlist miss: docs/not-written.txt");
+  // Rewritten 2026-12-26 (the person approved rewriting the criteria of Orca tester issue 821): paths come from git alone.
+  it("a single-repo contract judges what git shows: a path the executor only names is not a change, one it omits is", async () => {
+    const claimed = await runLoop(createContract(await createRepo(), ["true"]), await runDirOf(), adapterWriting({ primary: ["src/a.txt"], reported: ["docs/not-written.txt"] }));
+    expect(claimed.status).toBe("succeeded");
+    const omitted = await runLoop(createContract(await createRepo(), ["true"]), await runDirOf(), adapterWriting({ primary: ["docs/written.txt"], reported: [] }));
+    expect(omitted.status).toBe("blocked_waiting_human");
+    expect(omitted.stopReason).toBe("allowlist miss: docs/written.txt");
   }, 30_000);
 
   it("an agent that commits its extra-repo change (clean status, moved HEAD) ends extra-repo-head-moved, and the change is observed", async () => {

@@ -2,6 +2,7 @@
 // agent as extra directories -- claude `--add-dir <w1> … <wk>` on every phase, with the other lists before --model;
 // codex `--add-dir <wi>` once per worktree after `-C <primary>`, on execute only (it grants nothing under read-only);
 // omp `--add-dir=<wi>` after `--cwd <primary>` on every phase. Without extra worktrees the argv is the golden one.
+import { withExecuteSchema } from "../fixtures/claudeExecuteSchema.js";
 import { execFile } from "node:child_process";
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { promisify } from "node:util";
@@ -36,8 +37,6 @@ async function multiWorld(extras: boolean): Promise<World> {
   return w;
 }
 const ADD_LIB = "<dir>/dirs/lib", ADD_DOCS = "<dir>/dirs/docs";
-// The flow insertion the claude execute golden needs (as tests/runtime/claude/claudeToolRules.test.ts applies it).
-const withFlow = (argv: string[]): string[] => argv.map((arg, i) => argv[i - 1] === "--json-schema" ? arg.replace('"debug":{},', '"debug":{},"flow":{},') : arg);
 
 /**
  * claude: the argv the fake received and outcome.json's extraArgs, as captureClaude reads them. fake-claude-cli records its
@@ -69,7 +68,7 @@ describe("claude --add-dir (C6)", () => {
     it(`${phase}: without extra worktrees the argv is the golden one`, async () => {
       const { argv, extraArgs } = await captureClaude(m, phase, await multiWorld(false));
       const want = await golden("claude", phase);
-      expect(argv).toEqual(phase === "execute" ? withFlow(want.argv!) : want.argv);
+      expect(argv).toEqual(phase === "execute" ? withExecuteSchema(want.argv!) : want.argv);
       expect(extraArgs).toEqual(want.extraArgs);
     }, 30_000);
   }

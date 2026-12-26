@@ -164,10 +164,10 @@ if (NEW_WRITE_MODES.has(mode)) {
   // single call, so that flag -- not the caller's schema, which can be anything -- tells a single call apart.
   const singleCall = tools === "";
   // Orca paid claude round (2026-09-27): the runner's execute schema is now one object (the API refused a top-level
-  // oneOf), so execute is told by its changedFiles property; the older oneOf shape is still recognised.
-  const phase = singleCall ? "single-call" : schema.oneOf || schema.properties?.changedFiles ? "execute" : schema.properties?.approved ? "verify" : "plan";
+  // oneOf), so execute is told by its commandOutputs property.
+  const phase = singleCall ? "single-call" : schema.properties?.commandOutputs ? "execute" : schema.properties?.approved ? "verify" : "plan";
   let body = { summary: "fixture", primaryTargetPaths: ["answer.txt"] };
-  if (phase === "execute") body = { changedFiles: ["answer.txt"], diffPatch: "fixture patch", commandOutputs: ["changed answer"], stdoutStderrLog: "fixture execution" };
+  if (phase === "execute") body = { commandOutputs: ["changed answer"], stdoutStderrLog: "fixture execution" };
   // Reported decisions and debug (ccloop spec 2026-10-20 §5): mode "reported" answers as "ok" does, except that execute
   // sets answer.txt to 42 and its answer also carries the fields of <marker>.reported.json (when present; else one major and
   // one minor decision and a debug). The fake never validates an answer against --json-schema, as before.

@@ -1,7 +1,7 @@
 import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 const mode=process.argv[2], marker=process.argv[3];
 // Orca agent selection (2026-09-26), spec §4.8: `--version` with no `exec` answers a fixed version and
 // writes nothing; every other call appends what the real codex would receive (from `exec` on) as one
@@ -237,10 +237,12 @@ process.stdin.on("end",()=>{
     appendFileSync(marker+".prompt-schema","prompt\n");
   }
   const schema=wireSchema.properties?.result??wireSchema;
+  // Execute is told by its commandOutputs; the shape before 2026-12-26 (anyOf, with changedFiles) is still recognised.
+  const execute=schema.anyOf!==undefined||schema.properties?.commandOutputs!==undefined;
   let body={summary:"fixture",primaryTargetPaths:["answer.txt"]};
-  if(schema.anyOf) body={changedFiles:["answer.txt"],diffPatch:"fixture patch",commandOutputs:["changed answer"],stdoutStderrLog:"fixture execution"};
+  if(execute) body={commandOutputs:["changed answer"],stdoutStderrLog:"fixture execution"};
   if(schema.properties?.approved) body={approved:true,rejectCategory:"",primaryTargetPaths:["answer.txt"],failingCommand:null,safeToRetry:false,evidence:[],pauseSignals:[],stopSignals:[]};
-  const phase=schema.anyOf?"execute":schema.properties?.approved?"verify":"plan";
+  const phase=execute?"execute":schema.properties?.approved?"verify":"plan";
   appendFileSync(marker+".calls",phase+"\n");
   // Orca #273 (worker lost): mode `hang-in-<phase>` answers as the default mode except that that phase's call prints
   // turn.started, writes <marker>.hanging and hangs, so a test can kill the worker mid-phase. Every other mode is unchanged.
@@ -269,14 +271,16 @@ process.stdin.on("end",()=>{
     const frame=(frames[task]??frames["*"])?.[attempt-1];
     if(frame===undefined) {process.stderr.write(`fake-codex frames: no frame for ${task} attempt ${attempt}\n`);process.exitCode=3;return;}
     if(phase==="plan") body={summary:"frames",primaryTargetPaths:[]};
-    if(phase==="execute") body={changedFiles:frame.changedFiles??[],diffPatch:"",commandOutputs:[],stdoutStderrLog:""};
+    if(phase==="execute") {
+      // A frame's changedFiles are the files its execute writes (ccloop reads the change from git, never from the answer).
+      for(const path of frame.changedFiles??[]) {mkdirSync(dirname(path),{recursive:true});writeFileSync(path,`${task} attempt ${attempt}\n`);}
+      body={commandOutputs:[],stdoutStderrLog:""};
+    }
     if(phase==="verify") body={approved:frame.approved??true,rejectCategory:"",primaryTargetPaths:[],failingCommand:null,safeToRetry:frame.safeToRetry??false,evidence:[],pauseSignals:[],stopSignals:frame.stopSignals??[]};
   }
   const respond=()=>{
   if(mode==="script" && phase==="execute") {
     for(const [path,content] of Object.entries(entry.files)) writeFileSync(path,content);
-    // Integration fixtures may report the paths they actually wrote; the default stays as before for older tests.
-    if(Array.isArray(entry.reportedChangedFiles)) body.changedFiles=entry.reportedChangedFiles;
     // Task handoffs (Orca follow-up G §10.2): an entry's `handoff` ({"handoff.md"?, "summary.md"?}) is written into the
     // directory the prompt's "Handoff output directory: <dir>" line names; no line, nothing written.
     const handoffDir=/^Handoff output directory: (.+)$/m.exec(prompt)?.[1];

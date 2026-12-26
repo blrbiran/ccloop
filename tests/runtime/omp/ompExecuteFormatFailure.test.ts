@@ -88,7 +88,7 @@ const answerEvents = (text: string) => {
   return [{ type: "agent_start" }, { type: "message_end", message: answer }, { type: "agent_end", isTerminal: true, yielded: true }].map((row) => JSON.stringify(row)).join("\n");
 };
 const failureOf = (text: string) => { try { decodeOmpPhase("execute", answerEvents(text), "gateway/model-a"); } catch (error) { return error as Error & Record<string, any>; } throw new Error("expected a failure"); };
-const fields = { changedFiles: [], diffPatch: "", commandOutputs: [], stdoutStderrLog: "" };
+const fields = { commandOutputs: [], stdoutStderrLog: "" };
 
 describe("the execute decode's failure detail (decodeOmpPhase)", () => {
   it("a final that is not one JSON object says so; the error and its tokens are unchanged", () => {

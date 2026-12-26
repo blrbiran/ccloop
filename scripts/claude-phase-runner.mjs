@@ -24,13 +24,10 @@ const PLAN_SCHEMA = {
 // Orca paid claude round (2026-09-27): the Anthropic API takes this schema as a tool's input_schema, which must
 // have `type: "object"` at the top. The earlier top-level `oneOf` of the complete and the partial shapes was refused
 // as "400 tools.N.custom.input_schema.type: Field required" on every execute call (claude 2.1.283, claude-opus-5-5).
-// One object carries both shapes; the partial shape's rule -- completionStatus comes with failureType and
-// failureMessage -- is checked in code on the answer (partialExecutionRuleBroken below).
+// What changed is read from git, so the answer does not say it (spec 2026-12-26-observed-execution-design.md §2.1).
 const EXECUTION_SCHEMA = {
   type: "object",
   properties: {
-    changedFiles: { type: "array", items: { type: "string" } },
-    diffPatch: { type: "string" },
     commandOutputs: { type: "array", items: { type: "string" } },
     stdoutStderrLog: { type: "string" },
     taskResult: {},
@@ -40,23 +37,11 @@ const EXECUTION_SCHEMA = {
     debug: {},
     // flow (spec 2026-10-22-flow-answer-key-design.md §4 item 5): Orca's flow-step report, the same way.
     flow: {},
-    completionStatus: { type: "string", enum: ["partial"] },
-    failureType: { type: "string", enum: ["timeout", "error"] },
-    failureMessage: { type: "string" },
+    unfinished: { type: "string" },
   },
-  required: ["changedFiles", "diffPatch", "commandOutputs", "stdoutStderrLog"],
+  required: ["commandOutputs", "stdoutStderrLog"],
   additionalProperties: false,
 };
-
-/** Null when an execute answer is a complete one or a well-formed partial one; otherwise what is wrong with it. */
-function partialExecutionRuleBroken(structured) {
-  const partialFields = ["completionStatus", "failureType", "failureMessage"].filter((field) => Object.prototype.hasOwnProperty.call(structured, field));
-  if (partialFields.length === 0) return null;
-  if (structured.completionStatus !== "partial") return "completionStatus must be \"partial\" when any partial field is given";
-  if (structured.failureType !== "timeout" && structured.failureType !== "error") return "a partial answer needs failureType timeout or error";
-  if (typeof structured.failureMessage !== "string") return "a partial answer needs a failureMessage";
-  return null;
-}
 
 const VERIFY_SCHEMA = {
   type: "object",
@@ -120,79 +105,15 @@ function getPartialOutcomeRecoveryWindowMs(request) {
   return DEFAULT_PARTIAL_OUTCOME_RECOVERY_WINDOW_MS;
 }
 
-function parsePorcelainEntries(stdout) {
-  const records = stdout.split("\0").filter(Boolean);
-  const entries = [];
-
-  for (let index = 0; index < records.length; index += 1) {
-    const entry = records[index];
-    if (entry.length < 4) {
-      continue;
-    }
-
-    const status = entry.slice(0, 2);
-    const path = entry.slice(3);
-    if (path.length > 0) {
-      entries.push({ status, path });
-    }
-
-    if (status.includes("R") || status.includes("C")) {
-      index += 1;
-    }
-  }
-
-  return entries;
-}
-
-async function readPorcelainEntries(worktreePath) {
+/** Whether the attempt left anything in the worktree. What it left, the controller reads itself. */
+async function worktreeIsDirty(worktreePath) {
   try {
-    const { stdout } = await execFileAsync("git", ["status", "--porcelain=v1", "-z", "--untracked-files=all"], {
-      cwd: worktreePath,
-    });
-    return parsePorcelainEntries(stdout);
-  } catch {
-    return [];
-  }
-}
-
-function listChangedFiles(porcelainEntries) {
-  return [...new Set(porcelainEntries.map((entry) => entry.path))];
-}
-
-async function readGitDiff(args, worktreePath) {
-  try {
-    const { stdout } = await execFileAsync("git", args, {
-      cwd: worktreePath,
-      maxBuffer: 10 * 1024 * 1024,
-    });
-    return stdout;
+    const { stdout } = await execFileAsync("git", ["--no-optional-locks", "status", "--porcelain=v1"], { cwd: worktreePath });
+    return stdout.length > 0;
   } catch (error) {
-    if (error?.code === 1 || error?.code === "1") {
-      if (typeof error.stdout === "string") {
-        return error.stdout;
-      }
-
-      if (Buffer.isBuffer(error.stdout)) {
-        return error.stdout.toString();
-      }
-    }
-
-    return "";
+    // More paths than the buffer holds are changes; a worktree git cannot read shows none.
+    return error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
   }
-}
-
-async function readDiffPatch(worktreePath, porcelainEntries) {
-  const untrackedFiles = porcelainEntries.filter((entry) => entry.status === "??").map((entry) => entry.path);
-  const [trackedDiff, untrackedDiffs] = await Promise.all([
-    readGitDiff(["diff", "--no-ext-diff", "HEAD"], worktreePath),
-    Promise.all(
-      untrackedFiles.map((path) =>
-        readGitDiff(["diff", "--no-ext-diff", "--no-index", "--", "/dev/null", path], worktreePath),
-      ),
-    ),
-  ]);
-
-  return [trackedDiff, ...untrackedDiffs].filter((patch) => patch.length > 0).join("");
 }
 
 const claudeProcessClosedSymbol = Symbol("claudeProcessClosed");
@@ -247,11 +168,7 @@ async function terminateClaudeProcess(recoveryWindowMs) {
 }
 
 async function buildPartialExecutionOutcome(request, failureType, failureMessage, commandOutputs, stdoutStderrLog) {
-  const porcelainEntries = await readPorcelainEntries(request.worktreePath);
-  const changedFiles = listChangedFiles(porcelainEntries);
-  const diffPatch = await readDiffPatch(request.worktreePath, porcelainEntries);
-
-  if (changedFiles.length === 0 && diffPatch.length === 0) {
+  if (!(await worktreeIsDirty(request.worktreePath))) {
     return null;
   }
 
@@ -259,8 +176,6 @@ async function buildPartialExecutionOutcome(request, failureType, failureMessage
     completionStatus: "partial",
     failureType,
     failureMessage,
-    changedFiles,
-    diffPatch,
     commandOutputs,
     stdoutStderrLog,
     // Crash resume (2026-10-02), spec §5.1 (R-B): this partial is the runner's own, not claude's answer; runLoop
@@ -804,11 +719,6 @@ async function main() {
     // Orca accounts plan B2 fix round 1 (2026-10-07): only the envelope says what each model spent; a modelUsage the model
     // wrote into its own answer is never the breakdown it is charged by.
     if (Object.prototype.hasOwnProperty.call(structured, "modelUsage")) delete structured.modelUsage;
-    const broken = request.phase === "execute" ? partialExecutionRuleBroken(structured) : null;
-    if (broken !== null) {
-      throw new Error(`claude-execute-partial-incomplete: ${broken}`);
-    }
-
     if (request.phase === "execute" && Object.prototype.hasOwnProperty.call(structured, "taskResult")) structured.taskResult = boundedTaskResult(structured.taskResult);
     const usageEvidence = buildUsageEvidence(envelope);
     const response = usageEvidence.normalizedTotal === null

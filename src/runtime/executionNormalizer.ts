@@ -1,18 +1,41 @@
 import { executionSchema, scanFinalMessage, type PhaseAcceptor } from "./codex/protocol.js";
-import type { ExecutionResult } from "./types.js";
+import type { ExecuteAnswer } from "./types.js";
 import { dropUnreported } from "./reportedDecisions.js";
 import { causeDetail, type ExecuteAnswerForm } from "./failureCause.js";
-import type { ZodIssue } from "zod";
-export const EXECUTION_NORMALIZER_VERSION = "strict-execution-v1";
+import { z, type ZodIssue } from "zod";
+/**
+ * The decoders a saved result can name. One captured by a decoder is replayed by it, refusals included (spec
+ * 2026-12-26-observed-execution-design.md §2.1): `strict-execution-v1` is frozen, and new captures name the live one.
+ */
+export const EXECUTION_DECODERS = ["strict-execution-v1", "execute-answer-v2"] as const;
+export type ExecutionDecoder = (typeof EXECUTION_DECODERS)[number];
+export const EXECUTION_NORMALIZER_VERSION = "execute-answer-v2" satisfies ExecutionDecoder;
 type Diagnostic = { method:"whole"|"candidate"|"none"; candidates:number; valid:number; hidden:boolean; originalBytes:number };
 export type ExecutionNormalization =
-  | { status:"available"; execution:ExecutionResult; diagnostic:Diagnostic }
+  | { status:"available"; execution:ExecuteAnswer; diagnostic:Diagnostic }
   | { status:"unavailable"; reason:"execution-format-invalid"|"execution-format-ambiguous-or-hidden"; diagnostic:Diagnostic };
 const record = (x:unknown):x is Record<string,unknown> => x !== null && typeof x === "object" && !Array.isArray(x);
 const unwrap = (value:unknown):unknown => record(value) && Object.keys(value).length===1 && Object.hasOwn(value,"result") ? value.result : value;
-const accepts:PhaseAcceptor = Object.assign((value:unknown)=>executionSchema.safeParse(unwrap(value)).success, {
-  keys:["result","changedFiles","diffPatch","commandOutputs","stdoutStderrLog","completionStatus","failureType","failureMessage"], opaqueTaskResult:true,
-});
+const ARCHIVED_KEYS=["result","changedFiles","diffPatch","commandOutputs","stdoutStderrLog","completionStatus","failureType","failureMessage"];
+const report=z.unknown().optional();
+// changedFiles and diffPatch are what the earlier answer reported; git says them now, so whatever is there is dropped.
+const answerFields={commandOutputs:z.array(z.string()),stdoutStderrLog:z.string(),taskResult:report,decisions:report,debug:report,flow:report,changedFiles:report,diffPatch:report};
+const answerSchema=z.union([
+  z.object({...answerFields,unfinished:z.string().nullish()}).strict(),
+  z.object({...answerFields,completionStatus:z.literal("partial"),failureType:z.enum(["timeout","error"]),failureMessage:z.string()}).strict(),
+]);
+const UNFINISHED_LIMIT=4000;
+function readAnswer(value:unknown):ExecuteAnswer {
+  const {changedFiles:_reported,diffPatch:_copied,unfinished,...answer}=answerSchema.parse(value) as ExecuteAnswer&{changedFiles?:unknown;diffPatch?:unknown;unfinished?:string|null};
+  if(answer.taskResult===null)delete answer.taskResult;
+  const left=unfinished?.trim();
+  return left?{...answer,completionStatus:"partial",failureType:"error",failureMessage:left.slice(0,UNFINISHED_LIMIT)}:answer;
+}
+type Decoder={schema:{safeParse:(value:unknown)=>{success:boolean}};keys:readonly string[];read:(value:unknown)=>ExecuteAnswer};
+const DECODERS:Record<ExecutionDecoder,Decoder>={
+  "strict-execution-v1":{schema:executionSchema,keys:ARCHIVED_KEYS,read:(value)=>executionSchema.parse(value)},
+  "execute-answer-v2":{schema:answerSchema,keys:[...ARCHIVED_KEYS,"unfinished"],read:readAnswer},
+};
 // #316: only the Codex execute boundary accepts a log as lines; all persisted results and other adapters remain string-only.
 // #634, the mirror slip: a commandOutputs given as one string is one entry (a command and its output), never split on lines.
 const codexBody=(value:unknown):unknown=>{
@@ -22,19 +45,18 @@ const codexBody=(value:unknown):unknown=>{
   const outputs=typeof body.commandOutputs==="string"?{commandOutputs:[body.commandOutputs]}:{};
   return {...body,...log,...outputs};
 };
-const codexAccepts:PhaseAcceptor=Object.assign((value:unknown)=>executionSchema.safeParse(codexBody(value)).success,
-  {keys:accepts.keys,opaqueTaskResult:true});
 /** Exact execute shapes only; the bounded scanner owns ambiguity and original report fingerprints. */
-export function normalizeExecutionFinal(final:string):ExecutionNormalization {return normalize(final,accepts,unwrap);}
+export function normalizeExecutionFinal(final:string,decoder:ExecutionDecoder=EXECUTION_NORMALIZER_VERSION):ExecutionNormalization {return normalize(final,DECODERS[decoder],unwrap);}
 /** A Codex answer can report its output log as lines; the resulting execution still has the shared strict shape. */
-export function normalizeCodexExecutionFinal(final:string):ExecutionNormalization {return normalize(final,codexAccepts,codexBody);}
-function normalize(final:string,acceptor:PhaseAcceptor,body:(value:unknown)=>unknown):ExecutionNormalization {
+export function normalizeCodexExecutionFinal(final:string,decoder:ExecutionDecoder=EXECUTION_NORMALIZER_VERSION):ExecutionNormalization {return normalize(final,DECODERS[decoder],codexBody);}
+function normalize(final:string,{schema,keys,read}:Decoder,body:(value:unknown)=>unknown):ExecutionNormalization {
+  const acceptor:PhaseAcceptor=Object.assign((value:unknown)=>schema.safeParse(body(value)).success,{keys,opaqueTaskResult:true});
   let whole:unknown, isWhole=false;
   try { whole=JSON.parse(final);isWhole=true; } catch { /* decorated */ }
   const {extraction,hidden}=scanFinalMessage(final,acceptor,true);
   const diagnostic:Diagnostic={method:extraction.method,candidates:"candidates" in extraction?extraction.candidates:1,valid:"valid" in extraction?extraction.valid:1,hidden,originalBytes:Buffer.byteLength(final,"utf8")};
   if (extraction.method === "candidate" && (!isWhole || acceptor(whole))) {
-    return {status:"available",execution:dropUnreported(executionSchema.parse(body(extraction.value))),diagnostic:{...diagnostic,method:isWhole?"whole":"candidate"}};
+    return {status:"available",execution:dropUnreported(read(body(extraction.value))),diagnostic:{...diagnostic,method:isWhole?"whole":"candidate"}};
   }
   return {status:"unavailable",reason:hidden||diagnostic.valid>0?"execution-format-ambiguous-or-hidden":"execution-format-invalid",diagnostic};
 }
@@ -61,8 +83,8 @@ export function executionShapeIssues(final:string):ZodIssue[] {
   let value:unknown;
   try { value=JSON.parse(final); } catch { return []; }
   value=unwrap(value);
-  if (executionSchema.safeParse(value).success) return [];
-  const parsed=executionSchema.options[record(value)&&Object.hasOwn(value,"completionStatus")?1:0].safeParse(value);
+  if (answerSchema.safeParse(value).success) return [];
+  const parsed=answerSchema.options[record(value)&&Object.hasOwn(value,"completionStatus")?1:0].safeParse(value);
   return parsed.success?[]:parsed.error.issues;
 }
 

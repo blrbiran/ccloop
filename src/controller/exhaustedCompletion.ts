@@ -69,7 +69,7 @@ export async function captureExhaustedCompletion(input:ExhaustedCaptureInput):Pr
     for(const p of registered){if(probeProcessGroup(p.pgid)!=="gone")throw new Error("saved-result-process-not-settled");}
     const final=(await read(source,join(call,"final.json"))).toString(),events=(await read(source,join(call,"events.jsonl"))).toString();
     const normalization=config.kind==="codex"?normalizeCodexExecutionFinal(final):normalizeExecutionFinal(final);
-    const {tokenUsage:_execTokens,usageEvidence:_execEvidence,modelUsage:_execModels,...executionCore}=input.execution as Record<string,unknown>;
+    const {tokenUsage:_execTokens,usageEvidence:_execEvidence,modelUsage:_execModels,changedFiles:_observed,diffPatch:_patch,...executionCore}=input.execution as Record<string,unknown>;
     if(normalization.status!=="available"||canonicalHash(normalization.execution)!==canonicalHash(executionCore))throw new Error("saved-result-execution-normalization-mismatch");
     if(!await missing(codexSkillsPendingPath(input.worktreePath)))throw new Error("saved-result-skills-cleanup-incomplete");
     const plan=await json(input.planPath);

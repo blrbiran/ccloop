@@ -30,6 +30,7 @@ const plan = z.object({summary:z.string(), primaryTargetPaths:strings}).strict()
 const executionFields = {taskResult:z.unknown().optional(),changedFiles:strings, diffPatch:z.string(), commandOutputs:strings, stdoutStderrLog:z.string(),decisions:z.unknown().optional(),debug:z.unknown().optional(),flow:z.unknown().optional()};
 const complete = z.object(executionFields).strict();
 const partial = z.object({...executionFields,completionStatus:z.literal("partial"),failureType:z.enum(["timeout","error"]),failureMessage:z.string()}).strict();
+/** The answer agents gave until 2026-12-26; read only to replay a saved result captured then (`strict-execution-v1`). */
 export const executionSchema = z.union([complete,partial]);
 const execution = executionSchema;
 export const verificationSchema = z.object({approved:z.boolean(),rejectCategory:z.string(),primaryTargetPaths:strings,failingCommand:z.string().nullable(),safeToRetry:z.boolean(),evidence:strings,pauseSignals:strings,stopSignals:strings}).strict();
@@ -69,10 +70,17 @@ const reported = {
       object({kind:{type:"string",enum:["input"]},question:string,candidates:array}),{type:"null"}]},
     effect:nullable(object({remoteId:string,url:nullable(string)}))})),
 };
-/** Strict provider wire shape: optional taskResult is represented by separate alternatives, not an optional property. */
+const report = object({schema:{type:"string",enum:["task-result-v1"]},goal:string,completedWork:array,conclusions:array,
+  outputs:{type:"array",items:object({path:string,label:string})},limitations:array});
+/**
+ * Strict provider wire shape of the execute answer (spec 2026-12-26-observed-execution-design.md §2.1): every property is
+ * required, so what may be left out is nullable.
+ */
 export function executeWireJsonSchema(): Record<string, unknown> {
-  const report = object({schema:{type:"string",enum:["task-result-v1"]},goal:string,completedWork:array,conclusions:array,
-    outputs:{type:"array",items:object({path:string,label:string})},limitations:array});
+  return object({commandOutputs:array,stdoutStderrLog:string,unfinished:nullable(string),taskResult:nullable(report),...reported});
+}
+/** The wire shape codex was given until 2026-12-26, frozen: saved-result recovery compares archives against it. */
+export function archivedExecuteWireJsonSchema(): Record<string, unknown> {
   const business = phaseJsonSchema("execute") as {anyOf:Array<{properties:Record<string,unknown>}>};
   return {anyOf:business.anyOf.map((alternative) => {
     const {taskResult: _optional, ...fields} = alternative.properties;

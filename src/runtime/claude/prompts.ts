@@ -132,8 +132,7 @@ function memoryLines(memory: RunMemory | undefined): string[] {
 }
 
 // Multi-repo runs (spec 2026-10-24-multi-dir-projects §11.5): one section right after the success condition, only when the
-// attempt has extra worktrees; without them every prompt is byte-identical. The executor is also told that changedFiles
-// stays relative to its working directory (review 1): ccloop observes the other directories itself.
+// attempt has extra worktrees; without them every prompt is byte-identical.
 type Directories = Pick<AttemptContext, "contract" | "worktreePath" | "extraWorktrees">;
 function directoriesLines(directories: Directories | undefined, role: "planner" | "executor" | "verifier"): string[] {
   const extras = directories?.extraWorktrees;
@@ -143,7 +142,6 @@ function directoriesLines(directories: Directories | undefined, role: "planner" 
     "Directories (each is a separate git worktree; write only inside the allowed paths of each):",
     `- ${context.repoKey} (working directory): ${directories.worktreePath}  allowed: ${context.targetPaths.join(", ")}`,
     ...extras.map((extra) => `- ${extra.key}: ${extra.worktreePath}  allowed: ${extra.targetPaths.join(", ")}  checks run there: ${extra.requiredChecks.length === 0 ? "none" : extra.requiredChecks.join("; ")}`),
-    ...(role === "executor" ? ["changedFiles lists only the paths you changed in the working directory, relative to it. ccloop observes the other directories itself."] : []),
     // Review M6: the required-check results below say "in this worktree"; a labelled one ran elsewhere.
     ...(role === "verifier" ? ["A required check labelled [<key>] ran in that directory's worktree, not in the working directory."] : []),
   ];
@@ -160,7 +158,7 @@ function handoffWriteLines(handoff: HandoffDirs | undefined): string[] {
   if (handoff === undefined) return [];
   return [
     `Handoff output directory: ${handoff.outputDir}`,
-    "Before you return, write two files in that directory (it is outside the worktree: never list it in changedFiles), replacing any an earlier attempt wrote: handoff.md -- the handoffs you read merged with what you learned in this task, stale content removed, at most 8192 bytes, no commit hashes; summary.md -- an executive summary of at most 10 lines for the next task.",
+    "Before you return, write two files in that directory (it is outside the worktree), replacing any an earlier attempt wrote: handoff.md -- the handoffs you read merged with what you learned in this task, stale content removed, at most 8192 bytes, no commit hashes; summary.md -- an executive summary of at most 10 lines for the next task.",
   ];
 }
 
@@ -247,7 +245,7 @@ export function buildExecutorPrompt(context: AttemptContext, options: { schemaNe
     // run ended without the verify phase that would have run it.
     "Required checks (run by the verifier in this worktree after you finish):",
     formatList(contract.verification.requiredChecks),
-    "If you cannot run a command (for example it needs approval), do not report partial or error for that reason; deliver your changes and say in stdoutStderrLog which commands you could not run.",
+    "If you cannot run a command (for example it needs approval), that alone is not unfinished work; deliver your changes and say in stdoutStderrLog which commands you could not run.",
     "Never declare final success; only report what changed in this attempt.",
     "Allowed target paths:",
     formatList(contract.context.targetPaths),
@@ -258,15 +256,16 @@ export function buildExecutorPrompt(context: AttemptContext, options: { schemaNe
     "Current attempt plan (source of truth for this execution):",
     formatJson(context.plan),
     "Execute against the current attempt plan above and report only this attempt's concrete outcome.",
-    'Return either a complete object with {"changedFiles": string[], "diffPatch": string, "commandOutputs": string[], "stdoutStderrLog": string} or a partial object that also includes {"completionStatus": "partial", "failureType": "timeout" | "error", "failureMessage": string}.',
-    // Orca tester issue 123 (session 3cfc2e73, batch D6): "in that same complete or partial object" read as "put its fields
+    // What changed is read from git (spec 2026-12-26-observed-execution-design.md §2.1): the answer holds what git cannot say.
+    'Return an object with {"commandOutputs": string[], "stdoutStderrLog": string}. ccloop reads what you changed from git: do not list files or copy a diff.',
+    'Only when part of the goal is left undone, add "unfinished": string, saying what is left and why. The required checks still judge what you delivered.',
+    // Orca tester issue 123 (session 3cfc2e73, batch D6): "in that same complete or partial object" was read as "put its fields
     // at the top level"; taskResult is one nested key, and decisions/debug/flow are its top-level siblings, as the omp
     // execute system prompt already says (src/runtime/omp/phasePrompt.ts).
-    'When possible, include optional taskResult metadata as one nested object under the "taskResult" key of that complete or partial object, never as top-level fields: "taskResult":{"schema":"task-result-v1","goal":string,"completedWork":string[],"conclusions":string[],"outputs":[{"path":string,"label":string}],"limitations":string[]}. decisions, debug and flow, when you report them, are top-level keys beside changedFiles, not inside taskResult.',
+    'When possible, include optional taskResult metadata as one nested object under the "taskResult" key of that object, never as top-level fields: "taskResult":{"schema":"task-result-v1","goal":string,"completedWork":string[],"conclusions":string[],"outputs":[{"path":string,"label":string}],"limitations":string[]}. decisions, debug and flow, when you report them, are top-level keys beside commandOutputs, not inside taskResult.',
     "This explanation describes this attempt only; it is not a product file, a verification claim, or an additional acceptance condition. Do not add task/run/group or verification identities. Missing explanation does not change the execution outcome.",
     "Keep taskResult UTF-8 JSON at most 65536 bytes: a nonempty goal at most 4000 characters; each text array and outputs at most 32 entries; text entries at most 4000 characters; output path at most 1024 and label at most 256 characters. Empty arrays are valid.",
     "Output paths must be relative POSIX file paths: no empty/dot/dot-dot components, absolute/drive or URL prefix, NUL or backslash. Report limitations honestly and leave actual verification to the verifier.",
-    "If the attempt is interrupted, preserve any recognizable partial artifacts in those fields.",
     `If execute is aborted, you may have up to ${contract.executionPolicy.partialOutcomeRecoveryWindowMs}ms to flush one final execute-phase result.`,
     ...DECISION_LINES,
     ...(options.schemaNeedsNull === true ? [CODEX_NULL_LINE] : []),

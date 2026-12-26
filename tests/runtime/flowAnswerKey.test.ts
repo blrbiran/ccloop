@@ -19,7 +19,7 @@ import { codexFixture } from "./codex/fixture.js";
 // could not send it, so a flow step's request for a person was silently lost; codex can say "no url" only as null, which
 // Orca's strict parser refuses (voiding the whole flow, needs included); and an answer that reports no flow must keep
 // today's bytes, because saved-result recovery pins the hash of the normalized execution.
-const complete = { changedFiles: ["answer.txt"], diffPatch: "patch", commandOutputs: ["ran"], stdoutStderrLog: "ok" };
+const complete = { commandOutputs: ["ran"], stdoutStderrLog: "ok" };
 const needs = { kind: "confirmation", what: "publish the draft", payloadSummary: "title + 3 images" };
 const effect = { remoteId: "media-42" };
 const orcaFlow = { needs, effect };
@@ -35,16 +35,14 @@ const normalized = (body: unknown) => {
 };
 
 describe("criterion 1: codex's wire schema carries flow, closed and nullable", () => {
-  it("in each of the 2x2 alternatives, flow is required and is exactly anyOf[strict {needs, effect}, null] -- no candidates", async () => {
+  it("flow is required and is exactly anyOf[strict {needs, effect}, null] -- no candidates", async () => {
     const f = await codexFixture("ok"); dirs.push(f.dir);
     await new CodexAdapter(f.config).execute(f.context);
     const [call] = await readdir(join(f.runDir, "codex", "1", "execute"));
     const schema = JSON.parse(await readFile(join(f.runDir, "codex", "1", "execute", call!, "schema.json"), "utf8"));
-    const alternatives = (schema.properties.result.anyOf as Array<{ anyOf: Array<{ properties: Record<string, unknown>; required: string[] }> }>).flatMap((phase) => phase.anyOf);
-    expect(alternatives).toHaveLength(4);
     const string = { type: "string" }, nullString = { anyOf: [string, { type: "null" }] };
     const strict = (properties: Record<string, unknown>) => ({ type: "object", properties, required: Object.keys(properties), additionalProperties: false });
-    for (const part of alternatives) {
+    for (const part of [schema.properties.result as { properties: Record<string, unknown>; required: string[] }]) {
       expect(part.required).toContain("flow");
       expect(Object.keys(part.properties).at(-1)).toBe("flow");
       expect(part.properties.flow).toEqual({ anyOf: [strict({
@@ -143,7 +141,7 @@ describe("criterion 4: every kind persists flow in attempts/1/execution.json as 
       // The fake never validates against --json-schema; the real CLI refuses an undeclared property, so pin the sent schema.
       const argv = (await readFile(`${f.marker}.argv`, "utf8")).trim().split("\n").map((line) => JSON.parse(line) as string[]);
       const schemas = argv.map((args) => JSON.parse(args[args.indexOf("--json-schema") + 1]!) as { properties: Record<string, unknown>; required: string[] });
-      const execute = schemas.find((schema) => "changedFiles" in schema.properties)!;
+      const execute = schemas.find((schema) => "commandOutputs" in schema.properties)!;
       expect(execute.properties.flow).toEqual({});
       expect(execute.required).not.toContain("flow");
     }

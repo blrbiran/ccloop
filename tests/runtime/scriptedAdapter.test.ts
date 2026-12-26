@@ -103,7 +103,7 @@ describe("ScriptedAdapter", () => {
     if (execution === null) {
       throw new Error("expected scripted execute result");
     }
-    expect(execution.changedFiles).toEqual(["src/index.ts"]);
+    expect(execution).toMatchObject({ changedFiles: ["src/index.ts"] });
     expect(verification.approved).toBe(true);
     expect(verification.pauseSignals).toEqual([]);
     expect(verification.stopSignals).toEqual([]);

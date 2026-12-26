@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { describe, expect, it, vi } from "vitest";
 import { resumeLoop, ResumeNotEligibleError } from "../../src/controller/resumeLoop.js";
 import { createAttemptWorkspace } from "../../src/workspace/worktreeManager.js";
-import { ScriptedAdapter } from "../../src/runtime/scriptedAdapter.js";
+import { ScriptedAgent } from "../scriptedAgent.js";
 import { buildProcessInstanceId } from "../../src/runtime/processIdentity.js";
 import { LEASE_TTL_MS, RunLeaseHeldError } from "../../src/ownership/lease.js";
 import type { LoopContract } from "../../src/contract/schema.js";
@@ -131,7 +131,7 @@ describe("resumeLoop", () => {
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
     await seedEligibleRun(runDir, contract, 1);
 
-    const adapter = new ScriptedAdapter([successFrame()]);
+    const adapter = new ScriptedAgent([successFrame()]);
     const finalState = await resumeLoop(runDir, adapter);
 
     expect(finalState.status).toBe("succeeded");
@@ -210,7 +210,7 @@ describe("resumeLoop", () => {
     // was never in the commit window at all.
     await expect(access(join(runDir, "reconciliation-record.json"))).rejects.toThrow();
 
-    const outcome = await resumeLoop(runDir, new ScriptedAdapter([successFrame()])).then(
+    const outcome = await resumeLoop(runDir, new ScriptedAgent([successFrame()])).then(
       (state) => ({ kind: "resumed", detail: state.status }),
       (error) => ({ kind: "refused", detail: error instanceof Error ? error.message : String(error) }),
     );
@@ -313,7 +313,7 @@ describe("resumeLoop", () => {
     await writeFile(join(runDir, "owner-transfer.json"), JSON.stringify(transfer));
 
     const ownerBefore = await readFile(join(runDir, "owner-record.json"), "utf8");
-    await expect(resumeLoop(runDir, new ScriptedAdapter([successFrame()]))).rejects.toBeInstanceOf(ResumeNotEligibleError);
+    await expect(resumeLoop(runDir, new ScriptedAgent([successFrame()]))).rejects.toBeInstanceOf(ResumeNotEligibleError);
 
     expect(await readFile(join(runDir, "owner-record.json"), "utf8")).toBe(ownerBefore); // untouched
     expect(await readEventTypes(runDir)).toContain("resume_denied");
@@ -337,7 +337,7 @@ describe("resumeLoop", () => {
 
     const ownerBefore = await readFile(join(runDir, "owner-record.json"), "utf8");
 
-    await expect(resumeLoop(runDir, new ScriptedAdapter([successFrame()]))).rejects.toBeInstanceOf(
+    await expect(resumeLoop(runDir, new ScriptedAgent([successFrame()]))).rejects.toBeInstanceOf(
       ResumeNotEligibleError,
     );
 
@@ -368,7 +368,7 @@ describe("resumeLoop", () => {
 
     const ownerBefore = await readFile(join(runDir, "owner-record.json"), "utf8");
 
-    await expect(resumeLoop(runDir, new ScriptedAdapter([successFrame()]))).rejects.toBeInstanceOf(
+    await expect(resumeLoop(runDir, new ScriptedAgent([successFrame()]))).rejects.toBeInstanceOf(
       ResumeNotEligibleError,
     );
 
@@ -411,7 +411,7 @@ describe("resumeLoop", () => {
 
     const ownerBefore = await readFile(join(runDir, "owner-record.json"), "utf8");
 
-    await expect(resumeLoop(runDir, new ScriptedAdapter([successFrame()]))).rejects.toBeInstanceOf(
+    await expect(resumeLoop(runDir, new ScriptedAgent([successFrame()]))).rejects.toBeInstanceOf(
       ResumeNotEligibleError,
     );
 
@@ -470,7 +470,7 @@ describe("resumeLoop", () => {
 
     let refusal: Error;
     try {
-      refusal = await resumeLoop(runDir, new ScriptedAdapter([successFrame()])).then(
+      refusal = await resumeLoop(runDir, new ScriptedAgent([successFrame()])).then(
         () => {
           throw new Error("expected the resume to be refused");
         },
@@ -538,7 +538,7 @@ describe("resumeLoop", () => {
 
     let refusal: Error;
     try {
-      refusal = await resumeLoop(runDir, new ScriptedAdapter([successFrame()])).then(
+      refusal = await resumeLoop(runDir, new ScriptedAgent([successFrame()])).then(
         () => {
           throw new Error("expected the resume to be refused");
         },
@@ -617,7 +617,7 @@ describe("resumeLoop", () => {
       let thrown: unknown = null;
       let finalStatus: string | null = null;
       try {
-        finalStatus = (await observedResumeLoop(runDir, new ScriptedAdapter([successFrame()]))).status;
+        finalStatus = (await observedResumeLoop(runDir, new ScriptedAgent([successFrame()]))).status;
       } catch (error) {
         thrown = error;
       }
@@ -681,7 +681,7 @@ describe("resumeLoop", () => {
 
       let thrown: unknown = null;
       try {
-        await observedResumeLoop(runDir, new ScriptedAdapter([successFrame()]));
+        await observedResumeLoop(runDir, new ScriptedAgent([successFrame()]));
       } catch (error) {
         thrown = error;
       }
@@ -751,7 +751,7 @@ describe("resumeLoop", () => {
     let thrown: unknown = null;
     let attemptsAgainstHeldPid = 0;
     try {
-      await resumeLoop(runDir, new ScriptedAdapter([successFrame()]));
+      await resumeLoop(runDir, new ScriptedAgent([successFrame()]));
     } catch (error) {
       thrown = error;
     } finally {
@@ -793,7 +793,7 @@ describe("resumeLoop", () => {
     const owner = JSON.parse(await readFile(join(runDir, "owner-record.json"), "utf8"));
     owner.currentOwnerEpoch = 3;
     await writeFile(join(runDir, "owner-record.json"), JSON.stringify(owner));
-    await expect(resumeLoop(runDir, new ScriptedAdapter([successFrame()]))).rejects.toBeInstanceOf(ResumeNotEligibleError);
+    await expect(resumeLoop(runDir, new ScriptedAgent([successFrame()]))).rejects.toBeInstanceOf(ResumeNotEligibleError);
   });
 
   it("discards a residual worktree from the interrupted attempt during resume (next-attempt-fresh)", async () => {
@@ -808,7 +808,7 @@ describe("resumeLoop", () => {
     const { worktreePath } = await createAttemptWorkspace(repoPath, runDir, 1);
     await expect(access(worktreePath)).resolves.toBeUndefined(); // exists before resume
 
-    const adapter = new ScriptedAdapter([successFrame()]);
+    const adapter = new ScriptedAgent([successFrame()]);
     const finalState = await resumeLoop(runDir, adapter);
 
     expect(finalState.status).toBe("succeeded");
@@ -837,7 +837,7 @@ describe("resumeLoop", () => {
     const ownerBefore = await readFile(join(runDir, "owner-record.json"), "utf8");
     const stateBefore = await readFile(join(runDir, "loop-state.json"), "utf8");
 
-    await expect(resumeLoop(runDir, new ScriptedAdapter([successFrame()]))).rejects.toBeInstanceOf(
+    await expect(resumeLoop(runDir, new ScriptedAgent([successFrame()]))).rejects.toBeInstanceOf(
       RunLeaseHeldError,
     );
 
@@ -873,7 +873,7 @@ describe("resumeLoop", () => {
     owner.lastAffirmedAt = new Date().toISOString(); // seconds old, as a transfer leaves it
     await writeFile(join(runDir, "owner-record.json"), JSON.stringify(owner, null, 2));
 
-    const finalState = await resumeLoop(runDir, new ScriptedAdapter([successFrame()]));
+    const finalState = await resumeLoop(runDir, new ScriptedAgent([successFrame()]));
 
     expect(finalState.status).toBe("succeeded");
     expect(await readEventTypes(runDir)).not.toContain("lease_expired_observed");
@@ -892,7 +892,7 @@ describe("resumeLoop", () => {
     await seedEligibleRun(runDir, contract, 1);
     await setLease(runDir, new Date().toISOString(), "pid:999:9000"); // same age, wrong field
 
-    await expect(resumeLoop(runDir, new ScriptedAdapter([successFrame()]))).rejects.toBeInstanceOf(
+    await expect(resumeLoop(runDir, new ScriptedAgent([successFrame()]))).rejects.toBeInstanceOf(
       RunLeaseHeldError,
     );
   });
@@ -906,7 +906,7 @@ describe("resumeLoop", () => {
     await seedEligibleRun(runDir, contract, 1);
     await setLease(runDir, new Date(Date.now() - LEASE_TTL_MS - 1_000).toISOString(), "pid:999:9000");
 
-    const finalState = await resumeLoop(runDir, new ScriptedAdapter([successFrame()]));
+    const finalState = await resumeLoop(runDir, new ScriptedAgent([successFrame()]));
 
     expect(finalState.status).toBe("succeeded");
     expect(await readEventTypes(runDir)).toContain("lease_expired_observed");
@@ -925,7 +925,7 @@ describe("resumeLoop", () => {
     state.status = "succeeded";
     await writeFile(join(runDir, "loop-state.json"), JSON.stringify(state, null, 2));
 
-    await expect(resumeLoop(runDir, new ScriptedAdapter([successFrame()]))).rejects.toBeInstanceOf(
+    await expect(resumeLoop(runDir, new ScriptedAgent([successFrame()]))).rejects.toBeInstanceOf(
       ResumeNotEligibleError,
     );
     expect(await readEventTypes(runDir)).toContain("lease_expired_observed");
@@ -940,12 +940,12 @@ describe("resumeLoop", () => {
     await seedEligibleRun(runDir, contract, 1);
 
     await setLease(runDir, new Date(Date.now() - LEASE_TTL_MS + 5_000).toISOString(), "pid:999:9000");
-    await expect(resumeLoop(runDir, new ScriptedAdapter([successFrame()]))).rejects.toBeInstanceOf(
+    await expect(resumeLoop(runDir, new ScriptedAgent([successFrame()]))).rejects.toBeInstanceOf(
       RunLeaseHeldError,
     );
 
     await setLease(runDir, new Date(Date.now() - LEASE_TTL_MS - 1).toISOString(), "pid:999:9000");
-    expect((await resumeLoop(runDir, new ScriptedAdapter([successFrame()]))).status).toBe("succeeded");
+    expect((await resumeLoop(runDir, new ScriptedAgent([successFrame()]))).status).toBe("succeeded");
   });
 });
 

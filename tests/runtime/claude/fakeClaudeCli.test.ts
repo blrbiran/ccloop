@@ -16,7 +16,7 @@ const CONTINUATION = "Treat continuation input fields unfinished, pendingDecisio
 // The fixture tells phases apart by the --json-schema the phase runner passes (scripts/claude-phase-runner.mjs).
 const schemas = {
   plan: { type: "object", properties: { summary: {}, primaryTargetPaths: {} } },
-  execute: { oneOf: [{}, {}] },
+  execute: { type: "object", properties: { commandOutputs: {} } },
   verify: { type: "object", properties: { approved: {} } },
 } as const;
 const prompts = {
@@ -70,7 +70,7 @@ describe("fake claude CLI (Orca agent selection, spec §4.8)", () => {
       expect(result.code).toBe(0);
       const envelope = JSON.parse(result.stdout);
       expect(envelope.usage).toEqual({ input_tokens: 12, output_tokens: 3 });
-      expect(Object.keys(envelope.structured_output)).toContain({ plan: "summary", execute: "changedFiles", verify: "approved" }[phase]);
+      expect(Object.keys(envelope.structured_output)).toContain({ plan: "summary", execute: "commandOutputs", verify: "approved" }[phase]);
     }
     expect(await readFile(join(cwd, "marker.json.calls"), "utf8")).toBe("plan\nexecute\nverify\n");
   });

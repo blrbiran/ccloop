@@ -3,10 +3,11 @@ import { OmpCallFold } from "../failureCause.js";
 import { OmpToolRuleFold, type ToolRulesV1 } from "../toolRules.js";
 import { OmpLowerBoundFold, OmpPhaseFold } from "./ompProtocol.js";
 import { OmpSingleCallFold } from "./ompSingleCall.js";
+import type { ExecutionDecoder } from "../executionNormalizer.js";
 import type { OmpPhase } from "./phasePrompt.js";
 
 export type OmpStreamPurpose =
-  | { phase: OmpPhase; selector: string; toolRules?: { rules: ToolRulesV1; requiredChecks: readonly string[] } }
+  | { phase: OmpPhase; selector: string; toolRules?: { rules: ToolRulesV1; requiredChecks: readonly string[] }; /** A saved result's decoder; the live one when absent. */ decoder?: ExecutionDecoder }
   | { phase: "single-call"; selector: string };
 
 /**
@@ -22,7 +23,7 @@ export class OmpStream {
   readonly toolRule: OmpToolRuleFold | null;
 
   constructor(purpose: OmpStreamPurpose) {
-    this.phase = purpose.phase === "single-call" ? null : new OmpPhaseFold(purpose.phase, purpose.selector);
+    this.phase = purpose.phase === "single-call" ? null : new OmpPhaseFold(purpose.phase, purpose.selector, purpose.decoder);
     this.singleCall = purpose.phase === "single-call" ? new OmpSingleCallFold(purpose.selector) : null;
     this.toolRule = purpose.phase !== "single-call" && purpose.toolRules !== undefined ? new OmpToolRuleFold(purpose.toolRules.rules, purpose.toolRules.requiredChecks) : null;
   }

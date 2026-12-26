@@ -1,7 +1,8 @@
 # What an attempt changed is read from git, not from the agent's answer
 
 Date: 2026-12-26. Orca tester issue #821. Direction approved by the person on 2026-12-26 ("都按你的建议走"), with approval in
-the same message to rewrite every criterion this needs and to make the paid runs it needs.
+the same message to rewrite every criterion this needs and to make the paid runs it needs. Revised the same day after an
+independent review (15 findings, all taken in; it ran the first draft's archive and `add -N` claims and refuted both).
 
 ## 1. Problem
 
@@ -23,81 +24,106 @@ the attempt is complete (`completionStatus` + `failureType` + `failureMessage`).
 
 ### 2.1 The execute answer
 
-`{commandOutputs, stdoutStderrLog, unfinished?, taskResult?, decisions?, debug?, flow?}`.
+`{commandOutputs, stdoutStderrLog, unfinished?, taskResult?, decisions?, debug?, flow?}`: `ExecuteAnswer`, what an adapter
+returns. `ExecutionResult` is that plus `changedFiles` and `diffPatch`, which only the controller adds.
 
-`unfinished` is one optional string: what the agent could not finish and why. One field cannot contradict itself. It becomes
-the existing internal partial result (`completionStatus: "partial"`, `failureType: "error"`, `failureMessage: <text>`), so
-everything behind the decoder keeps its behaviour: with changes in the worktree the attempt goes to verify; with none it
-fails with that text. A blank `unfinished`, or null (codex's strict schema requires every field), reports nothing.
+`unfinished` is one optional string: what the agent could not finish and why. One field cannot contradict itself. The decoder
+makes it the existing internal partial (`completionStatus: "partial"`, `failureType: "error"`, `failureMessage: <text>`):
+with changes in any of the attempt's worktrees the attempt goes to verify and the checks decide; with none it fails with that
+text. Blank, null (codex's strict schema requires every field) or absent reports nothing.
 
-- Prompts (shared executor prompt, omp system prompt), the claude runner's JSON schema and codex's wire schema ask for this
-  shape only.
-- **The decoder still accepts the earlier shape** (`changedFiles`, `diffPatch`, the partial triple). Saved results are
-  replayed from the original answer bytes and compared by the hash of their decoded form (`normalizedExecutionHash`), and
-  an attempt that ended before an upgrade must stay recoverable after it. The two reported fields become optional and decode
-  to the same bytes as before; `EXECUTION_NORMALIZER_VERSION` is unchanged. The controller overwrites them (§2.2), so an
-  agent that still reports them changes nothing.
-- The claude runner's `partialExecutionRuleBroken` goes: its schema can no longer express the contradiction, and the adapter's
-  decoder judges the answer as it does for the other two.
+- Prompts (shared executor prompt with its handoff and multi-repo lines, omp system prompt), the claude runner's JSON schema
+  and codex's wire schema ask for this shape only.
+- The live decoder also takes an answer in the earlier shape: `changedFiles` and `diffPatch` are dropped, a well-formed
+  partial triple stays a partial. An answer with both `unfinished` and the triple is refused, as any unknown mixture is.
+- The claude runner's `partialExecutionRuleBroken` goes: its schema can no longer express the contradiction.
+
+**Saved results are replayed by the decoder that captured them.** `strict-execution-v1` and codex's earlier wire schema stay,
+frozen, read only by `savedResultRecovery.ts`; captures made from now on name `execute-answer-v2`. So an archive that was
+refused by the old decoder is still refused the same way (`execution-without-final-v1` depends on that), and one that was
+accepted keeps its hash.
 
 ### 2.2 The observation
 
-`src/controller/worktreeChanges.ts`, one function used for the primary worktree and for each extra one:
+`src/workspace/worktreeTree.ts`:
 
-`observeWorktree(path, startSha) -> { headMoved, changedPaths } | null` -- today's `observeExtraWorktree`: tracked changes
-against the start commit, committed ones included, plus untracked paths that are not ignored.
+`observeWorktree(path, startHead) -> { headMoved, changedPaths, tree } | null`. The worktree is written as a Git tree through
+a copy of its index (`git add -A`, `write-tree`), exactly as setup's record is (`setupTree.ts`, whose helpers it uses), and
+compared with `startHead` by `diff-tree --no-renames`. That tree is what `publishAttemptCommit` would commit, so the paths
+judged are the paths published. The attempt's own index is not written, not even its stat cache. Used for the primary
+worktree and for each extra one.
 
-`readPatch(path, startSha, untracked)` -- the text diff against the start commit, new files included, through a temporary
-index (`git add -N` on a copy, `git diff`), so nothing is written to the attempt's index. At most 64 KiB, cut at a line, with
-a last line that says so: the patch is evidence for a reader (`diff.patch`, the verifier's prompt), while the attempt's
-commit is what is published. Largest agent-written patch measured: 8,279 bytes. A failure to read it is an empty patch.
+`readPatch(path, startHead, tree)`: `diff-tree -p` between the two, with colour, external diffs, textconv and prefix settings
+fixed; read as a stream and cut at a line at 32 KiB, with a last line that says so. The patch is evidence for a reader
+(`diff.patch`, the verifier's prompt); the attempt's commit is what is published. Largest agent-written patch measured: 8,279
+bytes. If a denylisted path changed, no patch is read: `diff.patch` says that and holds no content. A failure to read it is
+an empty patch.
 
-runLoop applies it at one place, right after an execute phase returned a result and before anything reads that result:
-`execution = { ...answer, changedFiles, diffPatch }`. The internal `ExecutionResult` and `execution.json` keep their shape, so
-Orca and saved archives read what they read today.
+The copied index keeps the original's time. Git reads a file again when its entry is not older than the index, and a copy
+with a later time loses that: an edit of the same size, made in the second of the checkout, was missed in 11 of 12 tries and
+in none with the time kept. `attemptRecord`, `materialize` and `resultRepository` copied it the same way; all share one
+function now.
 
-- A worktree git cannot read is not "no change": the attempt stops at the human gate `diff unobservable`, as an extra
-  worktree does, and the worktree is kept.
-- A result continued from an archive (`recovery`) takes its paths from the verified candidate (`actualChangedPaths`), as now,
-  and keeps the patch of its own answer if it had one.
-- `judgeAttemptPaths` judges observed paths. `withObservedMisses` no longer re-reads the worktree: its scopes are the
-  observation.
+`startHead` is the worktree's HEAD recorded unconditionally when the attempt starts, before setup.
+
+Applied at one place in runLoop, right after execute returned and before anything reads its result:
+
+| execute ended | the worktree reads | then |
+|---|---|---|
+| with an answer | yes | `{...answer, changedFiles, diffPatch}`; every later rule as before |
+| with an answer | no | tokens settled; `blocked_waiting_human`, `diff unobservable`; worktree kept |
+| with an answer after a time or token stop | no | as a stop without an answer (`exhausted`, recovery record says `unknown`) |
+| with an answer, handoff requested or its deadline passed | no | the handoff boundary, no execution written |
+| without an answer | either | as before; the recovery record's paths come from the same observation |
+
+- A result continued from storage (a saved result, or a paused run resumed at verify) keeps its stored patch; its paths are
+  the stored ones and those observed.
+- **After verify, before the decision, the paths are observed and judged again.** A check or the verifier may have written a
+  file, and the commit takes it. Extra worktrees already worked this way.
+- `judgeAttemptPaths` takes observations only. `withObservedMisses` no longer reads the worktree again.
+
+A nested repository appears as its gitlink path. One without a commit makes `git add -A` fail, here as in the publish: gated.
 
 ### 2.3 What disappears
 
-- omp: its own observation, the difference file `changed-files-difference.json` (no reader), `observedChangedPaths`.
-- claude runner: reading the patch and the file list for the partial it builds after a stop. It keeps the check that the
-  worktree is dirty, because a stop with nothing changed is an error and not a partial.
+- omp: its own observation, `changed-files-difference.json` (no reader), `observedChangedPaths`. Its refusal of a moved HEAD
+  stays: it is a rule about omp, not an observation.
+- claude runner: reading the patch and the file list for the partial it builds after a stop. It keeps `git status`: a stop
+  with nothing changed is an error with that stop's cause and not a partial. Known limit, as today: an agent that committed
+  everything and was then stopped looks clean to it.
 - `policy/handoffOutput.ts`: it removed handoff files an agent listed; they are outside the worktree and are never observed.
-- `exhaustedCompletion`: the hash comparison leaves out the two observed fields on both sides. (For omp it refused every
-  attempt whose report differed from git.)
+- `exhaustedCompletion` compares the decoded answer without the two observed fields. (For omp it refused every attempt whose
+  report differed from git.)
 
 ## 3. Invariants and the observation that fails without each
 
-- I1 A denylisted path changed and not reported is gated. (§1's probe, for the shared controller: red on main.)
+- I1 A denylisted path changed and not reported is gated, whether execute or verify wrote it; its content is not stored.
 - I2 For each adapter, an answer without `changedFiles`/`diffPatch` is accepted and `execution.json` and `diff.patch` hold
   what git shows, a new file included.
-- I3 `unfinished` with changes goes to verify; without changes the run fails with its text; blank or null is complete.
-- I4 An answer in the earlier shape decodes to the same bytes and hash as before; what it reports does not change the paths
-  judged or stored.
+- I3 `unfinished` with changes, in an extra worktree too, goes to verify; without changes the run fails with its text; blank
+  or null is complete.
+- I4 What an answer in the earlier shape reports does not change the paths judged or stored. A `strict-execution-v1` archive
+  replays to the same status and hash as before, refused ones included.
 - I5 A commit made by the agent is part of the observed change.
 - I6 A patch over the limit is cut and says so; `changedFiles` stays complete.
-- I7 The attempt's index and status are the same before and after the observation.
-- I8 A worktree that cannot be read is gated, not treated as unchanged.
+- I7 The bytes of the attempt's index are the same before and after the observation.
+- I8 An edit of the same size made in the second of the checkout is observed.
+- I9 A worktree that cannot be read follows §2.2's table and never stores an empty list as an observation.
 
 ## 4. Criteria that change
 
-The scripted test adapter now performs its script: `execute` writes each path its frame lists and the test did not already
-change, so criteria about what follows an execution keep their text. Rewritten (person's approval of 2026-12-26, each names
-it in the test): the claude schema and prompt goldens that spell the old answer; the refusal of an incomplete partial
-(#821, now accepted as `unfinished`); omp's difference file; the runner partial's patch contents (moved to the
-observation's own test); the handoff-output exemption.
+A test's scripted execution writes the paths its frame lists before it returns (`tests/` wrapper; `ScriptedAdapter` is product
+code and stays as it is), so criteria about what follows an execution keep their text. Rewritten (person's approval of
+2026-12-26, named in the test): the claude schema and prompt goldens that spell the old answer; the refusal of an incomplete
+partial by the claude runner; omp's difference file; the runner partial's patch contents; the handoff-output exemption; the
+schema a new codex call is given.
 
 ## 5. Cost and risk
 
-- One attempt pays about five short git commands. The answer loses the copied patch.
+- Two observations per attempt: 14,000 new files take about 1 s each, an ordinary worktree tens of milliseconds. The answer
+  loses the copied patch.
 - `maxFilesTouched` counts files an agent left behind and did not mention (build output that is not ignored). omp has
-  behaved this way since Orca #111, and Orca's harvest bound counts the same set.
-- An attempt's patch now always reaches the verifier; the 64 KiB cap bounds its prompt.
-- Orca needs a repin; its reader is unchanged. Rollback is the previous pin: archives written by either version are read by
-  both, except that the older decoder refuses an answer in the new shape when it replays a saved result.
+  behaved this way since Orca #111, and Orca's harvest bound reads the same commit.
+- An attempt's patch now always reaches the verifier; the 32 KiB cap bounds its prompt.
+- Orca needs a repin; its reader is unchanged, since `execution.json` and `diff.patch` keep their shape. Rollback is the
+  previous pin; a result captured as `execute-answer-v2` is then refused by name and the attempt is run again.

@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import {EXECUTION_DECODERS} from "../runtime/executionNormalizer.js";
 import {mkdtemp,writeFile,rm} from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -25,7 +26,7 @@ export const executionSnapshotSchema=z.object({
 export const executionFormatFailureSchema=z.object({
   schema:z.literal("ccloop-execution-format-failure-v1"),identity:taskResultIdentitySchema,attempt:positive,
   executor:z.object({kind:z.literal("codex"),configHash:hash}).strict(), frozenContractHash:hash,
-  acceptedBase:z.string().min(1),resolvedBase:oid,attemptStartHead:oid,decoder:z.literal("strict-execution-v1"),classification:z.literal("execution-format-failure-v1"),
+  acceptedBase:z.string().min(1),resolvedBase:oid,attemptStartHead:oid,decoder:z.enum(EXECUTION_DECODERS),classification:z.literal("execution-format-failure-v1"),
   process:z.object({reason:z.literal("completed"),code:z.literal(0),signal:z.null(),isolated:z.literal(true)}).strict(),
   usage:z.object({tokenUsage:positive,highWater:positive}).strict(),
   verifier:z.object({entered:z.literal(false),proof:ref}).strict(),
@@ -49,7 +50,7 @@ export const exhaustedCandidateSchema=z.object({
   frozenContractHash:hash,
   gate:z.object({stage:z.literal("post-execute"),decision:z.literal("budget-exceeded")}).strict(),
   attemptStartHead:oid,resolvedBase:oid,worktreeTree:oid,
-  decoder:z.literal("strict-execution-v1"),normalizedExecutionHash:hash,
+  decoder:z.enum(EXECUTION_DECODERS),normalizedExecutionHash:hash,
   usage:z.object({tokenUsage:safe.nullable(),highWater:safe}).strict(),
   process:z.object({reason:z.literal("completed"),code:z.literal(0),signal:z.null(),isolated:z.literal(true)}).strict(),
   verifier:z.object({entered:z.literal(false),proof:ref}).strict(),
@@ -80,7 +81,7 @@ export const exhaustedCompletionSchema=z.object({
   outcome:z.literal("exhausted"),
   gate:z.object({stage:z.literal("post-execute"),decision:z.literal("budget-exceeded")}).strict(),
   published:z.object({sha:oid,base:oid,ref:z.string().startsWith("refs/ccloop/"),tree:oid}).strict(),
-  decoder:z.literal("strict-execution-v1"),normalizedExecutionHash:hash,
+  decoder:z.enum(EXECUTION_DECODERS),normalizedExecutionHash:hash,
   attemptStartHead:oid,resolvedBase:oid,
   usage:z.object({tokenUsage:safe.nullable(),highWater:safe}).strict(),
   process:z.object({reason:z.literal("completed"),code:z.literal(0),signal:z.null(),isolated:z.literal(true)}).strict(),

@@ -47,7 +47,7 @@ import {canonicalHash,startEnvelopeSchema,type ArtifactRefV1} from "./protocol.j
 import {loopContractSchema,type LoopContract} from "../contract/schema.js";
 import {parseMaterializedAgentConfig,agentConfigHash} from "../agents/materialize.js";
 import {normalizeCodexExecutionFinal,normalizeExecutionFinal} from "../runtime/executionNormalizer.js";
-import {decodeCodexResult,decodeCodexUsage,executeWireJsonSchema,phaseJsonSchema} from "../runtime/codex/protocol.js";
+import {decodeCodexResult,decodeCodexUsage,archivedExecuteWireJsonSchema,phaseJsonSchema} from "../runtime/codex/protocol.js";
 import {CODEX_PHASE_CONFIG,CODEX_PHASE_CONFIG_BEFORE_LOGIN_SHELL} from "../agents/codexIsolation.js";
 import {codexPhaseConfigArgs} from "../runtime/codex/codexPhaseIsolation.js";
 import {addressableMcpServer} from "../runtime/codex/codexSingleCall.js";
@@ -60,7 +60,7 @@ import {ompPhaseTools} from "../runtime/omp/phasePrompt.js";
 import {safeTaskResultPath} from "./taskResultEvidence.js";
 import {createAttemptWorkspace} from "../workspace/worktreeManager.js";
 import {snapshotV2Schema} from "./snapshotV2.js";
-import type {AttemptPlan,ExecutionResult} from "../runtime/types.js";
+import type {AttemptPlan,ExecuteAnswer,ExecutionResult} from "../runtime/types.js";
 const exec=promisify(execFile),digest=(b:Buffer)=>createHash("sha256").update(b).digest("hex");
 function fail(reason:string):never{throw new Error(reason);}
 const same=(a:unknown,b:unknown)=>canonicalHash(a)===canonicalHash(b);
@@ -119,7 +119,7 @@ const archiveSchema=z.object({version:z.literal(1),runId:idSchema,sourceIdentity
 type LegacySnapshot=z.infer<typeof legacySnapshotSchema>;
 export interface LoadedSavedResult {
  input:LoopStartEnvelope; admission:SavedResultAdmission; manifest:SavedResultPackage; source:LoopStartEnvelope;
- plan:AttemptPlan; execution?:ExecutionResult; verificationOnly:boolean; snapshot:LegacySnapshot; bytes:Map<string,Buffer>; originalBase:string; actualChangedPaths:string[]; bundleRefName?:string;
+ plan:AttemptPlan; /** As its decoder read it: changedFiles and diffPatch only in an answer from before 2026-12-26. */ execution?:ExecuteAnswer&Partial<Pick<ExecutionResult,"changedFiles"|"diffPatch">>; verificationOnly:boolean; snapshot:LegacySnapshot; bytes:Map<string,Buffer>; originalBase:string; actualChangedPaths:string[]; bundleRefName?:string;
 }
 export async function savedGit(cwd:string,...args:string[]):Promise<Buffer>{
  const env={...process.env};for(const key of Object.keys(env))if(key.startsWith("GIT_"))delete env[key];
@@ -425,7 +425,7 @@ async function validateSavedSource(loaded:SourceBytes,expected:SourceExpectation
   if(runtime.verification.commandChecksDecideGoal!==true)fail('saved-result-decisive-checks-unavailable');
   const config=parseMaterializedAgentConfig(json(capsule.artifacts.config));
   if(config.kind!=='omp'||agentConfigHash(config)!==source.claim.configHash||capsule.executor.configHash!==source.claim.configHash)fail('saved-result-config-mismatch');
-  const final=get(capsule.artifacts.final).toString(),normalized=normalizeExecutionFinal(final);
+  const final=get(capsule.artifacts.final).toString(),normalized=normalizeExecutionFinal(final,capsule.decoder);
   if(normalized.status!=='unavailable'||normalized.reason!==capsule.normalization.reason||!same(normalized.diagnostic,capsule.normalization.diagnostic))fail('saved-result-normalizer-provenance-unavailable');
   const outcome=json(capsule.artifacts.outcome),proc=json(capsule.artifacts.process);
   if(outcome.reason!=='completed'||outcome.code!==0||outcome.signal!==null||outcome.stdoutTruncated!==false||outcome.transcriptTruncatedAt!==null||outcome.transcriptError!==undefined
@@ -436,7 +436,7 @@ async function validateSavedSource(loaded:SourceBytes,expected:SourceExpectation
    ||args[args.indexOf('--cwd')+1]!==join(source.work.sourceDir,'run','worktrees',`attempt-${capsule.attempt}`)
    ||(typeof args[args.indexOf('--system-prompt')+1]!=='string'||!args[args.indexOf('--system-prompt')+1].startsWith(`${call}/call-`)||!args[args.indexOf('--system-prompt')+1].endsWith('/system-prompt.md')))fail('saved-result-config-mismatch');
   const events=get(capsule.artifacts.events).toString();
-  const stream=foldText(events,new OmpStream({phase:'execute',selector:config.selection.model,...(runtime.executionPolicy.toolRules===undefined?{}:{toolRules:{rules:runtime.executionPolicy.toolRules,requiredChecks:runtime.verification.requiredChecks}})}));
+  const stream=foldText(events,new OmpStream({phase:'execute',selector:config.selection.model,decoder:capsule.decoder,...(runtime.executionPolicy.toolRules===undefined?{}:{toolRules:{rules:runtime.executionPolicy.toolRules,requiredChecks:runtime.verification.requiredChecks}})}));
   if(stream.toolRule?.value()!==null&&stream.toolRule!==null)fail('saved-result-tool-rule-violated');
   let refused:any;try{stream.phase!.value();fail('saved-result-normalizer-provenance-unavailable');}catch(error){refused=error;}
   if(refused.message!=='omp-result-invalid'||refused.formatNormalization?.reason!==capsule.normalization.reason||!same(refused.formatNormalization?.diagnostic,capsule.normalization.diagnostic)||refused.observedTokens!==capsule.usage.tokenUsage)fail('saved-result-original-evidence-mismatch');
@@ -472,7 +472,7 @@ async function validateSavedSource(loaded:SourceBytes,expected:SourceExpectation
   boundSavedResultRuntime(source.work.contract,loopContractSchema.parse(json(capsule.artifacts.runtimeContract)));
   const config=parseMaterializedAgentConfig(json(capsule.artifacts.config));
   if(config.kind!==capsule.executor.kind||agentConfigHash(config)!==source.claim.configHash)fail("saved-result-config-mismatch");
-  const normalized=(config.kind==="codex"?normalizeCodexExecutionFinal:normalizeExecutionFinal)(get(capsule.artifacts.final).toString());
+  const normalized=(config.kind==="codex"?normalizeCodexExecutionFinal:normalizeExecutionFinal)(get(capsule.artifacts.final).toString(),capsule.decoder);
   if(normalized.status!=="available")fail(normalized.reason);
   if(canonicalHash(normalized.execution)!==capsule.normalizedExecutionHash)fail("saved-result-normalization-hash-mismatch");
   const repo=source.work.contract.context.repoPath;
@@ -493,7 +493,7 @@ async function validateSavedSource(loaded:SourceBytes,expected:SourceExpectation
   const legacySnapshot:LegacySnapshot={version:1,head:capsule.published.sha,bundle:snapshot.bundle,index:publishedIndex(publishedTree,snapshot.files,get),
     tree:[...snapshot.directories.map(d=>({path:d.path,kind:"directory" as const,mode:d.mode})),...snapshot.files.map(f=>({path:f.path,kind:"file" as const,mode:f.mode,ref:f.ref}))],
     deleted:[],missing:[]};
-  return {verificationOnly:false,source,identity:capsule.identity,plan:plan as AttemptPlan,execution:normalized.execution as ExecutionResult,snapshot:legacySnapshot,bytes,originalBase:source.work.base,ledger,
+  return {verificationOnly:false,source,identity:capsule.identity,plan:plan as AttemptPlan,execution:normalized.execution,snapshot:legacySnapshot,bytes,originalBase:source.work.base,ledger,
     logical:(ref:ArtifactRefV1)=>{const b=bytes.get(ref.artifactId);if(!b||digest(b)!==ref.hash)fail("saved-result-source-hash-mismatch");return b;},
     registered:[],rawExecutionTokens:capsule.usage.tokenUsage,snapshotHash:capsule.snapshot.hash,actualChangedPaths,bundleRefName:capsule.published.ref};
  }
@@ -505,7 +505,7 @@ async function validateSavedSource(loaded:SourceBytes,expected:SourceExpectation
   for(const ref of [capsule.verifier.proof,...Object.values(artifacts),...usageObservations.map(a=>a.copy),snapshot.index,snapshot.bundle,snapshot.status,...snapshot.files.map(f=>f.ref)])get(ref);
   const ledger=json(capsule.artifacts.usageLedger);
   if(ledger.events.length!==usageObservations.length||usageObservations.some((a,i)=>!same(a.source,ledger.events[i].source)||a.source.artifactId!==`evidence-${a.source.hash}`||a.source.hash!==a.copy.hash))fail("saved-result-source-hash-mismatch");
-  const normalized=normalizeExecutionFinal(get(capsule.artifacts.final).toString());
+  const normalized=normalizeExecutionFinal(get(capsule.artifacts.final).toString(),capsule.decoder);
   if(normalized.status!=="available")fail(normalized.reason);
   // This producer recorded failure under this very decoder. Reinterpreting it as success is contradictory evidence.
   fail("saved-result-normalizer-provenance-unavailable");
@@ -555,11 +555,12 @@ async function validateSavedSource(loaded:SourceBytes,expected:SourceExpectation
  };
  const execute=executeCalls[0]!.path,planCall=planCalls[0]!.path;validateCall(execute,"execute");validateCall(planCall,"plan");
  const executeSchema=obj(`${execute}/schema.json`),envelope=(result:unknown)=>({type:"object",properties:{result},required:["result"],additionalProperties:false});
- if((!same(executeSchema,envelope(executeWireJsonSchema()))&&!same(executeSchema,envelope(phaseJsonSchema("execute"))))||!same(obj(`${planCall}/schema.json`),phaseJsonSchema("plan")))fail("saved-result-schema-mismatch");
+ if((!same(executeSchema,envelope(archivedExecuteWireJsonSchema()))&&!same(executeSchema,envelope(phaseJsonSchema("execute"))))||!same(obj(`${planCall}/schema.json`),phaseJsonSchema("plan")))fail("saved-result-schema-mismatch");
  if(!log(`${execute}/decode-error.txt`).length)fail("saved-result-original-evidence-unavailable");
  const final=log(`${execute}/final.json`).toString(),rawEvents=log(`${execute}/events.jsonl`).toString();
  const rawExecutionTokens=rawExecutionTokensOf(rawEvents);
- const normalized=normalizeExecutionFinal(final);if(normalized.status!=="available")fail(normalized.reason);
+ // An archive names no decoder: only runs from before capsules were written have this shape.
+ const normalized=normalizeExecutionFinal(final,"strict-execution-v1");if(normalized.status!=="available")fail(normalized.reason);
  const plan=decodeCodexResult("plan",log(`${planCall}/events.jsonl`).toString(),log(`${planCall}/final.json`).toString());
  const ledger=obj("control/usage.json");
  const proofs=[...logs.entries()].filter(([path])=>path.startsWith("control/evidence/")).flatMap(([,b])=>{try{return [JSON.parse(b.toString())];}catch{return [];}});

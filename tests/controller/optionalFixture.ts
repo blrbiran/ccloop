@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { runLoop } from "../../src/controller/runLoop.js";
 import type { LoopContract } from "../../src/contract/schema.js";
-import { ScriptedAdapter } from "../../src/runtime/scriptedAdapter.js";
+import { ScriptedAgent } from "../scriptedAgent.js";
 import type { ExecutionResult, PartialExecutionResult, VerificationResult } from "../../src/runtime/types.js";
 
 const execFileAsync = promisify(execFile);

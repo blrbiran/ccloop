@@ -18,7 +18,7 @@ import { codexFixture } from "./codex/fixture.js";
 // decision in the closing row. Why each case matters: codex's strict schema refused any `located` (so codex could never
 // answer it), and codex can say "no group id" only as null, which Orca's strict parser rejects -- voiding the whole debug
 // report, choseInstead included. So the wire must carry it, and the shared unreported step must remove those nulls.
-const complete = { changedFiles: ["answer.txt"], diffPatch: "patch", commandOutputs: ["ran"], stdoutStderrLog: "ok" };
+const complete = { commandOutputs: ["ran"], stdoutStderrLog: "ok" };
 const located = { decisionId: "decision-7", paths: ["src/parser.ts"], because: "the sentence names the parser's retry" };
 const orcaDebug = { choseInstead: "fix the parser", located };
 const codexNulls = { reproTests: null, reproCommand: null, reproduction: null, reproductionReason: null };
@@ -27,15 +27,13 @@ const dirs: string[] = [];
 afterEach(async () => { for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true }); });
 
 describe("criterion 1: codex's wire schema carries debug.located, strict and nullable", () => {
-  it("in each of the 2x2 alternatives, located is anyOf[strict object of the five members, null], ids nullable through anyOf", async () => {
+  it("located is anyOf[strict object of the five members, null], ids nullable through anyOf", async () => {
     const f = await codexFixture("ok"); dirs.push(f.dir);
     await new CodexAdapter(f.config).execute(f.context);
     const [call] = await readdir(join(f.runDir, "codex", "1", "execute"));
     const schema = JSON.parse(await readFile(join(f.runDir, "codex", "1", "execute", call!, "schema.json"), "utf8"));
-    const alternatives = (schema.properties.result.anyOf as Array<{ anyOf: Array<{ properties: Record<string, any> }> }>).flatMap((phase) => phase.anyOf);
-    expect(alternatives).toHaveLength(4);
     const id = { anyOf: [{ type: "string" }, { type: "null" }] };
-    for (const part of alternatives) {
+    for (const part of [schema.properties.result as { properties: Record<string, any> }]) {
       const debug = part.properties.debug.anyOf[0];
       expect(debug.required).toContain("located");
       expect(debug.properties.located).toEqual({ anyOf: [{

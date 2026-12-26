@@ -82,7 +82,7 @@ describe("codex phases in prompt mode", { timeout: 30_000 }, () => {
       expect(args).not.toContain("--output-schema");
       const schema = await readFile(schemaOf(args), "utf8");
       expect(prompt.endsWith(`\n\n${PROMPT_SCHEMA_LINE}\n${schema}`)).toBe(true);
-      expect(result).toMatchObject(phase === "plan" ? { summary: "fixture" } : phase === "execute" ? { changedFiles: ["answer.txt"] } : { approved: true });
+      expect(result).toMatchObject(phase === "plan" ? { summary: "fixture" } : phase === "execute" ? { commandOutputs: ["changed answer"] } : { approved: true });
     }
     expect(readFileSync(`${w.marker}.prompt-schema`, "utf8")).toBe("prompt\nprompt\nprompt\n");
   });

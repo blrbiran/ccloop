@@ -1,5 +1,6 @@
+import { copyIndex } from "../workspace/worktreeTree.js";
 import { execFile } from "node:child_process";
-import { chmod, copyFile, lstat, readFile, readdir, rm } from "node:fs/promises";
+import { chmod, lstat, readFile, readdir, rm } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
@@ -64,7 +65,7 @@ export async function recordLiveWorktree(worktree: string, runDir: string, refs:
   if (!isAbsolute(index)) index = resolve(worktree, index);
   await rm(temp, { force: true });
   try {
-    await copyFile(index, temp);
+    await copyIndex(index, temp);
     await chmod(temp, 0o600);
     const env = { ...process.env, GIT_INDEX_FILE: temp };
     const base = await git(worktree, ["rev-parse", "HEAD"]);

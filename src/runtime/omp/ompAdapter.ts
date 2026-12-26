@@ -7,7 +7,7 @@ import type { PhaseResults } from "../codex/protocol.js";
 import { runOmpPhase } from "./runOmpPhase.js";
 import { runOmpSingleCall } from "./ompSingleCall.js";
 import type { OmpPhase } from "./phasePrompt.js";
-import { observedChangedPaths, worktreeHead, worktreeSnapshot } from "./worktreeSnapshot.js";
+import { worktreeHead, worktreeSnapshot } from "./worktreeSnapshot.js";
 import { attemptRefNames } from "../../workspace/worktreeManager.js";
 import { withExecuteAnswerCause, type CallClassification } from "../failureCause.js";
 import { phaseLimitMs, runWithTransientRetry, TRANSIENT_RETRY_DELAYS_MS, tryContext, type TryObservation } from "../transientRetry.js";
@@ -181,15 +181,7 @@ export class OmpAdapter implements RuntimeAdapter {
       if (await worktreeHead(context.worktreePath) !== headBefore) {
         throw Object.assign(new Error("omp-head-mutated"), { observedTokens: execution.tokenUsage });
       }
-      // Orca #111: git is the authority for what changed, so the path policy and the verifier judge the observed list. An
-      // agent that also reports a gitignored file it wrote, or forgets one, no longer loses a finished attempt; the difference
-      // stays as evidence and a failed evidence write changes nothing.
-      const actual = await observedChangedPaths(context.worktreePath);
-      const reported = execution.changedFiles;
-      if (JSON.stringify([...reported].sort()) !== JSON.stringify(actual)) {
-        await writeFile(join(context.runDir, "changed-files-difference.json"), JSON.stringify({ actual, reported }), { mode: 0o600 }).catch(() => undefined);
-      }
-      return { ...execution, changedFiles: actual };
+      return execution;
     }
     catch (error) {
       // Per-contract tool rules (spec 2026-10-22 §4): a violation is terminal, so an abort never turns it into "no result".

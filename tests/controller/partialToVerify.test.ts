@@ -11,7 +11,7 @@ import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { runLoop } from "../../src/controller/runLoop.js";
 import type { LoopContract } from "../../src/contract/schema.js";
-import { ScriptedAdapter } from "../../src/runtime/scriptedAdapter.js";
+import { ScriptedAgent } from "../scriptedAgent.js";
 import type { ExecutionResult, PartialExecutionResult, VerificationResult } from "../../src/runtime/types.js";
 
 const execFileAsync = promisify(execFile);
@@ -59,7 +59,7 @@ async function runWith(execution: ExecutionResult, requiredChecks: string[], tok
   const repoPath = await createRepo();
   const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
   const frame = { plan: { summary: "change src/index.ts", primaryTargetPaths: ["src/index.ts"] }, execution, verification: unusedVerification };
-  const adapter = new ScriptedAdapter([frame, frame]);
+  const adapter = new ScriptedAgent([frame, frame]);
   const finalState = await runLoop(createContract(repoPath, requiredChecks, tokenBudget), runDir, adapter);
   const events = (await readFile(join(runDir, "events.jsonl"), "utf8"))
     .split("\n").filter(Boolean).map((line) => JSON.parse(line) as { type: string; detail: string });

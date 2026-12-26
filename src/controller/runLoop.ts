@@ -29,7 +29,7 @@ import {
   writeOwnerTransferArtifacts,
 } from "../persistence/fileStore.js";
 import { allowlistMisses, evaluatePathPolicy } from "../policy/pathPolicy.js";
-import { dropHandoffOutput } from "../policy/handoffOutput.js";
+import { observeWorktree, readPatch } from "../workspace/worktreeTree.js";
 import { evaluateRunBoundary, evaluateStopDecision } from "../stop/stopController.js";
 import { retryFailedSessionDeletions } from "../runtime/codex/liveUsage.js";
 import { isTerminalRunStatus, transitionRunState } from "../state/stateMachine.js";
@@ -62,7 +62,7 @@ import type {
   UsageEvidence,
   VerificationResult,
 } from "../runtime/types.js";
-import { isPartialExecutionResult, observedTokensOf, type SetupReport } from "../runtime/types.js";
+import { isPartialExecutionResult, observedTokensOf, type ExecuteAnswer, type SetupReport } from "../runtime/types.js";
 import { operatorNoteGate } from "../runtime/operatorNote.js";
 import { IDLE_CHARGE_LIMIT_MS, IdleLedger } from "../runtime/idleWatch.js";
 import { buildProcessInstanceId } from "../runtime/processIdentity.js";
@@ -919,84 +919,41 @@ async function runPhaseWithTimeout<T>(
   }
 }
 
-export function parseChangedPathsFromGitStatus(statusOutput: string): string[] {
-  const entries = statusOutput.split("\0");
-  const paths = new Set<string>();
-
-  for (let index = 0; index < entries.length; index += 1) {
-    const entry = entries[index];
-
-    if (entry === "") {
-      continue;
-    }
-
-    const status = entry.slice(0, 2);
-    const path = entry.slice(3);
-
-    if (path !== "") {
-      paths.add(path);
-    }
-
-    if (status.includes("R") || status.includes("C")) {
-      index += 1;
-    }
-  }
-
-  return [...paths];
-}
-
-async function observeChangedPathsBestEffort(worktreePath: string): Promise<string[] | null> {
-  try {
-    const { stdout } = await execFileAsync(
-      "git",
-      ["status", "--porcelain=v1", "-z", "--untracked-files=all"],
-      { cwd: worktreePath, maxBuffer: 10 * 1024 * 1024 },
-    );
-    return parseChangedPathsFromGitStatus(stdout);
-  } catch {
-    return null;
-  }
-}
+const joined = (...lists: readonly (readonly string[])[]): string[] => [...new Set(lists.flat())].sort();
+const DENYLISTED_PATCH = "[ccloop: a denylisted path changed; the patch is not recorded]\n";
 
 /**
- * Multi-repo runs (spec 2026-10-24-multi-dir-projects §11.3, reviews 1 and 6): ccloop's own observation of one extra
- * worktree -- HEAD against the start sha, and the paths changed since it: `git diff --name-only --no-renames <start sha>`
- * (tracked changes, staged or not, committed ones included) plus the untracked paths of `git status`. null when git
- * fails: an unobservable worktree is never "no change".
+ * The agent's answer with what git shows it changed (spec 2026-12-26-observed-execution-design.md §2.2); null when git
+ * cannot read the worktree, never an empty change. A result continued from storage keeps the patch and the paths it had.
  */
-async function observeExtraWorktree(extra: ExtraAttemptWorktree): Promise<{ headMoved: boolean; changedPaths: string[] } | null> {
-  try {
-    const options = { cwd: extra.worktreePath, maxBuffer: 10 * 1024 * 1024 };
-    const head = (await execFileAsync("git", ["rev-parse", "HEAD"], options)).stdout.trim();
-    const tracked = (await execFileAsync("git", ["diff", "--name-only", "-z", "--no-renames", extra.startSha], options)).stdout.split("\0");
-    const status = (await execFileAsync("git", ["status", "--porcelain=v1", "-z", "--untracked-files=all"], options)).stdout.split("\0");
-    const untracked = status.filter((entry) => entry.startsWith("?? ")).map((entry) => entry.slice(3));
-    return { headMoved: head !== extra.startSha, changedPaths: [...new Set([...tracked, ...untracked].filter(Boolean))].sort() };
-  } catch {
-    return null;
-  }
+async function withObservedChanges(answer: ExecuteAnswer & Partial<Pick<ExecutionResult, "changedFiles" | "diffPatch">>, stored: boolean,
+  worktreePath: string, startHead: string, denylistPaths: string[]): Promise<ExecutionResult | null> {
+  const seen = await observeWorktree(worktreePath, startHead);
+  if (seen === null) return null;
+  const denied = evaluatePathPolicy({ changedFiles: seen.changedPaths, allowlistPaths: [], denylistPaths, maxFilesTouched: Number.MAX_SAFE_INTEGER }).humanGateHit;
+  // Added to the answer itself: a spread would drop its failureCause, which is not enumerable, and run a report's getters.
+  return Object.assign(answer, {
+    changedFiles: stored ? joined(answer.changedFiles ?? [], seen.changedPaths) : seen.changedPaths,
+    diffPatch: denied ? DENYLISTED_PATCH : stored && answer.diffPatch ? answer.diffPatch : await readPatch(worktreePath, startHead, seen.tree),
+  }) as ExecutionResult;
 }
 
 /**
- * The path policy for an attempt's changes. Without extra worktrees this is exactly evaluatePathPolicy on the executor's
- * changedFiles with the contract's lists. With them (spec §11.3): the primary is judged as today, from changedFiles; each
- * extra repository only from ccloop's observation (written to run/attempts/<n>/dirs.json for collect) against its own
+ * The path policy for an attempt's changes. Every path is ccloop's observation (observeWorktree): the
+ * caller gives the primary's, and the extra worktrees (spec §11.3) are observed here (written to run/attempts/<n>/dirs.json for collect) against its own
  * lists; a moved HEAD or an unobservable worktree is a human gate; maxFilesTouched counts every repository.
  */
 type PathPolicyMiss = { repoKey: string | null; path: string };
 type PathVerdict = ReturnType<typeof evaluatePathPolicy> & { pathPolicyMisses?: PathPolicyMiss[] };
+const UNOBSERVABLE = { allowed: false, humanGateHit: true, reason: "diff unobservable" };
 type PathScope = { repoKey: string | null; changedFiles: string[]; allowlistPaths: string[]; denylistPaths: string[] };
 const plainPath = (path: string) => !path.startsWith("/") && !path.includes("*") && path.split("/").every((part) => part !== "" && part !== "." && part !== "..");
 const withPathEvidence = (state: RunState, verdict: PathVerdict): RunState => verdict.pathPolicyMisses === undefined
   ? state : { ...state, pathPolicyMisses: verdict.pathPolicyMisses };
 
 /** Optional authority evidence, never a truncated or mixed-priority description of changed paths. */
-async function withObservedMisses(verdict: ReturnType<typeof evaluatePathPolicy>, scopes: PathScope[],
-  primaryWorktreePath: string | null, maxFilesTouched: number): Promise<PathVerdict> {
-  if (!verdict.reason?.startsWith("allowlist miss: ") || primaryWorktreePath === null) return verdict;
-  const primaryChanged = await observeChangedPathsBestEffort(primaryWorktreePath);
-  if (primaryChanged === null) return verdict;
-  const observedScopes = [{ ...scopes[0]!, changedFiles: primaryChanged }, ...scopes.slice(1)];
+function withObservedMisses(verdict: ReturnType<typeof evaluatePathPolicy>, observedScopes: PathScope[], maxFilesTouched: number): PathVerdict {
+  if (!verdict.reason?.startsWith("allowlist miss: ")) return verdict;
   if (observedScopes.reduce((count, scope) => count + scope.changedFiles.length, 0) > maxFilesTouched) return verdict;
   if (observedScopes.some((scope) => evaluatePathPolicy({ changedFiles: scope.changedFiles, allowlistPaths: [],
     denylistPaths: scope.denylistPaths, maxFilesTouched: Number.MAX_SAFE_INTEGER }).humanGateHit)) return verdict;
@@ -1009,35 +966,37 @@ async function withObservedMisses(verdict: ReturnType<typeof evaluatePathPolicy>
   return { ...verdict, pathPolicyMisses: misses };
 }
 
-async function judgeAttemptPaths(contract: LoopContract, primaryWorktreePath: string | null, reportedChangedFiles: string[], handoffOutputDir?: string): Promise<PathVerdict> {
-  // Task handoffs (Orca follow-up G §10.2): the agent's writes into the handoff output directory are not changed paths.
-  const changedFiles = dropHandoffOutput(reportedChangedFiles, primaryWorktreePath, handoffOutputDir);
+/** `changedCount` counts every repository of the attempt. */
+async function judgeAttemptPaths(contract: LoopContract, primaryWorktreePath: string | null, changedFiles: string[]): Promise<PathVerdict & { changedCount: number }> {
   const policy = { allowlistPaths: contract.safetyPolicy.allowlistPaths, denylistPaths: contract.safetyPolicy.denylistPaths };
   const entry = primaryWorktreePath === null ? undefined : extraAttemptOf(primaryWorktreePath);
-  if (entry === undefined) return withObservedMisses(evaluatePathPolicy({ changedFiles, ...policy, maxFilesTouched: contract.safetyPolicy.maxFilesTouched }),
-    [{ repoKey: null, changedFiles, ...policy }], primaryWorktreePath, contract.safetyPolicy.maxFilesTouched);
-  const observed = await Promise.all(entry.extras.map(async (extra) => ({ extra, observation: await observeExtraWorktree(extra) })));
+  const maxFilesTouched = contract.safetyPolicy.maxFilesTouched;
+  if (entry === undefined) return { ...withObservedMisses(evaluatePathPolicy({ changedFiles, ...policy, maxFilesTouched }),
+    [{ repoKey: null, changedFiles, ...policy }], maxFilesTouched), changedCount: changedFiles.length };
+  const observed = await Promise.all(entry.extras.map(async (extra) => ({ extra, observation: await observeWorktree(extra.worktreePath, extra.startSha) })));
   const attemptDir = join(entry.runDir, "attempts", String(entry.attempt));
   await mkdir(attemptDir, { recursive: true });
   await writeFile(join(attemptDir, "dirs.json"), JSON.stringify(observed.map(({ extra, observation }) => ({ key: extra.key, changedPaths: observation?.changedPaths ?? [] })), null, 2), { mode: 0o600 });
+  const changedCount = changedFiles.length + observed.reduce((sum, { observation }) => sum + (observation?.changedPaths.length ?? 0), 0);
   const gate = (reason: string) => ({ allowed: false, humanGateHit: true, reason });
-  for (const { extra, observation } of observed) {
-    if (observation === null) return gate(`diff unobservable: ${extra.key}`);
-    if (observation.headMoved) return gate(`extra-repo-head-moved: ${extra.key}`);
-  }
-  const total = changedFiles.length + observed.reduce((sum, { observation }) => sum + observation!.changedPaths.length, 0);
-  if (total > contract.safetyPolicy.maxFilesTouched) return gate(`max files exceeded: ${total}`);
-  const scopes: PathScope[] = [{ repoKey: null, changedFiles, ...policy }, ...observed.map(({ extra, observation }) => ({
-    repoKey: extra.key, changedFiles: observation!.changedPaths, allowlistPaths: extra.allowlistPaths, denylistPaths: extra.denylistPaths,
-  }))];
-  const primary = evaluatePathPolicy({ changedFiles, ...policy, maxFilesTouched: Number.MAX_SAFE_INTEGER });
-  if (primary.humanGateHit) return withObservedMisses(primary, scopes, primaryWorktreePath, contract.safetyPolicy.maxFilesTouched);
-  for (const { extra, observation } of observed) {
-    const result = evaluatePathPolicy({ changedFiles: observation!.changedPaths, allowlistPaths: extra.allowlistPaths, denylistPaths: extra.denylistPaths, maxFilesTouched: Number.MAX_SAFE_INTEGER });
-    if (result.humanGateHit) return withObservedMisses(gate((result.reason ?? "").replace(/^(allowlist miss|denylist match): /, `$1: ${extra.key}:`)), scopes,
-      primaryWorktreePath, contract.safetyPolicy.maxFilesTouched);
-  }
-  return primary;
+  const judged = (): PathVerdict => {
+    for (const { extra, observation } of observed) {
+      if (observation === null) return gate(`diff unobservable: ${extra.key}`);
+      if (observation.headMoved) return gate(`extra-repo-head-moved: ${extra.key}`);
+    }
+    if (changedCount > maxFilesTouched) return gate(`max files exceeded: ${changedCount}`);
+    const scopes: PathScope[] = [{ repoKey: null, changedFiles, ...policy }, ...observed.map(({ extra, observation }) => ({
+      repoKey: extra.key, changedFiles: observation!.changedPaths, allowlistPaths: extra.allowlistPaths, denylistPaths: extra.denylistPaths,
+    }))];
+    const primary = evaluatePathPolicy({ changedFiles, ...policy, maxFilesTouched: Number.MAX_SAFE_INTEGER });
+    if (primary.humanGateHit) return withObservedMisses(primary, scopes, maxFilesTouched);
+    for (const { extra, observation } of observed) {
+      const result = evaluatePathPolicy({ changedFiles: observation!.changedPaths, allowlistPaths: extra.allowlistPaths, denylistPaths: extra.denylistPaths, maxFilesTouched: Number.MAX_SAFE_INTEGER });
+      if (result.humanGateHit) return withObservedMisses(gate((result.reason ?? "").replace(/^(allowlist miss|denylist match): /, `$1: ${extra.key}:`)), scopes, maxFilesTouched);
+    }
+    return primary;
+  };
+  return { ...judged(), changedCount };
 }
 
 function getExecutionFailureBoundary(state: RunState): ExecutionRecovery["failureBoundary"] {
@@ -2104,11 +2063,10 @@ export async function runLoopFromState(
     let verifierEntered = false;
 
     try {
-      if ((formatCapture||ompCapture||options?.exhaustedCompletionCapture) && options?.taskResultInput?.work.kind === "loop") {
-        attemptStartHead = (await execFileAsync("/usr/bin/git", ["rev-parse", "HEAD"], {cwd:worktreePath})).stdout.trim();
-        if (options.firstWorkspaceInput) {
-          resolvedSourceBase = await resolveCheckpointOriginalBase(options.taskResultInput.work.base, worktreePath, attemptStartHead);
-        }
+      const startHead = (await execFileAsync("/usr/bin/git", ["rev-parse", "HEAD"], {cwd:worktreePath})).stdout.trim();
+      attemptStartHead = startHead;
+      if ((formatCapture||ompCapture||options?.exhaustedCompletionCapture) && options?.taskResultInput?.work.kind === "loop" && options.firstWorkspaceInput) {
+        resolvedSourceBase = await resolveCheckpointOriginalBase(options.taskResultInput.work.base, worktreePath, startHead);
       }
       state = consumeAttemptBudget(state, contract, attempt);
       await writeOwnedRunState(runDir, state);
@@ -2116,7 +2074,7 @@ export async function runLoopFromState(
 
       if(recovery?.verificationOnly){
         const observedPaths=recovery.actualChangedPaths;
-        const pathPolicy=await judgeAttemptPaths(contract,worktreePath,observedPaths,handoffDirs?.outputDir);
+        const pathPolicy=await judgeAttemptPaths(contract,worktreePath,observedPaths);
         if(pathPolicy.humanGateHit){
           state=await persistTerminalState(runDir,writeOwnedRunState,withPathEvidence(state,pathPolicy),'blocked_waiting_human',pathPolicy.reason??'human gate or denylist hit');
           return state;
@@ -2157,7 +2115,8 @@ export async function runLoopFromState(
         await cleanupAttemptWorkspaceBestEffort(contract.context.repoPath,worktreePath,runDir,`cleanup after terminal decision ${decision}`);
         return state;
       }
-      const continuation = recovery ? {nextPhase:"verify" as const,plan:recovery.plan,execution:recovery.execution} : attempt === 1 ? options?.allowanceContinuation : undefined;
+      const continuation = recovery ? {nextPhase:"verify" as const,plan:recovery.plan,execution:recovery.execution && {diffPatch:"",...recovery.execution,
+        changedFiles:joined(recovery.execution.changedFiles ?? [],recovery.actualChangedPaths)}} : attempt === 1 ? options?.allowanceContinuation : undefined;
       if (continuation) {
         plan = continuation.plan;
         execution = continuation.execution ?? null;
@@ -2313,11 +2272,15 @@ export async function runLoopFromState(
       );
       const executeStopTokens = budgetStopTokens(executeOutcome);
       const executeCeiling = executeOutcome.timedOut ? executeOutcome.budgetStop?.liveCeiling : undefined;
+      // Spec 2026-12-26-observed-execution-design.md §2.2: from here on, what the attempt changed is what git shows.
+      const answered = executeOutcome.result ?? null;
+      const observedExecution = answered === null || recovery ? continuation?.execution ?? null
+        : await withObservedChanges(answered, continuation?.nextPhase === "verify", worktreePath, startHead, contract.safetyPolicy.denylistPaths);
 
       if (executeOutcome.timedOut && isToolRuleViolation(executeOutcome.abortedError)) throw executeOutcome.abortedError;
 
       if (handoffAborted()) {
-        execution = executeOutcome.result ?? null;
+        execution = observedExecution;
         await captureResult(attempt, worktreePath, execution);
         if (continuation?.nextPhase !== "verify") await settlePhase("execute", attempt, executeOutcome.elapsedMs, execution);
         await guardedWriteArtifacts(() => writeCompletedAttemptArtifacts(runDir, attempt, plan, execution));
@@ -2330,11 +2293,11 @@ export async function runLoopFromState(
         await settlePhase("execute", attempt, executeOutcome.elapsedMs,
           executeStopTokens === undefined ? executeOutcome.result : { ...executeOutcome.result, tokenUsage: executeStopTokens }, executeOutcome.result == null);
         executeUsageAlreadyApplied = true;
-        execution = executeOutcome.result ?? null;
+        execution = observedExecution;
         await captureResult(attempt, worktreePath, execution);
 
         if (execution === null) {
-          const changedPathsObserved = await observeChangedPathsBestEffort(worktreePath);
+          const changedPathsObserved = (await observeWorktree(worktreePath, startHead))?.changedPaths ?? null;
           const executionRecovery = buildExecutionRecovery(
             null,
             changedPathsObserved,
@@ -2375,7 +2338,15 @@ export async function runLoopFromState(
           return state;
         }
       } else {
-        execution = executeOutcome.result;
+        execution = observedExecution;
+      }
+
+      if (execution === null && answered !== null) {
+        // Git cannot read the worktree: a person looks at it, and what the call spent is booked first.
+        if (!executeUsageAlreadyApplied) await settlePhase("execute", attempt, executeOutcome.elapsedMs, answered);
+        await guardedWriteArtifacts(() => writeCompletedAttemptArtifacts(runDir, attempt, plan, null));
+        if (handoffRequested()) return await persistHandoffBoundary("handoff_boundary", `handoff requested after execute in attempt ${attempt}`);
+        return await persistTerminalState(runDir, writeOwnedRunState, state, "blocked_waiting_human", UNOBSERVABLE.reason);
       }
 
       if (execution === null) {
@@ -2422,7 +2393,7 @@ export async function runLoopFromState(
       if (!recovery && isPartialExecutionResult(completedExecution)) {
         await guardedWriteArtifacts(() => writeCompletedAttemptArtifacts(runDir, attempt, plan, completedExecution));
 
-        const partialPathPolicy = await judgeAttemptPaths(contract, worktreePath, completedExecution.changedFiles, handoffDirs?.outputDir);
+        const partialPathPolicy = await judgeAttemptPaths(contract, worktreePath, completedExecution.changedFiles);
 
         if (partialPathPolicy.humanGateHit) {
           state = await persistTerminalState(
@@ -2441,12 +2412,12 @@ export async function runLoopFromState(
         // terminal decision.
         const sendToVerify = completedExecution.failureType === "error"
           && completedExecution.partialOrigin === undefined
-          && completedExecution.changedFiles.length > 0;
+          && partialPathPolicy.changedCount > 0;
         if (sendToVerify) {
           await appendEvent(runDir, {
             type: "partial_execute_sent_to_verify",
             at: new Date().toISOString(),
-            detail: `failureType error, ${completedExecution.changedFiles.length} changed file(s): ${completedExecution.failureMessage}`,
+            detail: `failureType error, ${partialPathPolicy.changedCount} changed file(s): ${completedExecution.failureMessage}`,
           });
         } else {
           const partialCeiling = executeCeiling ? liveCeilingStopOf(executeCeiling, "execute", "mid-call") : undefined;
@@ -2477,8 +2448,7 @@ export async function runLoopFromState(
         }
       }
 
-      const pathPolicy = await judgeAttemptPaths(contract, worktreePath,
-        recovery ? [...new Set([...recovery.actualChangedPaths,...completedExecution.changedFiles])] : completedExecution.changedFiles, handoffDirs?.outputDir);
+      const pathPolicy = await judgeAttemptPaths(contract, worktreePath, completedExecution.changedFiles);
 
       if (pathPolicy.humanGateHit) {
         await guardedWriteArtifacts(() => writeCompletedAttemptArtifacts(runDir, attempt, plan, completedExecution));
@@ -2632,10 +2602,11 @@ export async function runLoopFromState(
         return await persistHandoffBoundary("handoff_boundary", `handoff requested after verify in attempt ${attempt}`);
       }
 
-      // Multi-repo runs (review M3): the extra worktrees are observed again right before they are published, so dirs.json
-      // matches what repos/<key> will hold, and a file written after execute (during verify) is judged like any other.
-      const finalPolicy = extraAttemptOf(worktreePath) === undefined ? pathPolicy
-        : await judgeAttemptPaths(contract, worktreePath, completedExecution.changedFiles, handoffDirs?.outputDir);
+      // The commit takes what verify left too, so the paths are observed and judged again right before the decision (multi-repo
+      // review M3; every worktree since spec 2026-12-26-observed-execution-design.md §2.2). A saved result was just checked.
+      const beforePublish = recovery ? null : await observeWorktree(worktreePath, startHead);
+      const finalPolicy = recovery ? pathPolicy : beforePublish === null ? UNOBSERVABLE
+        : await judgeAttemptPaths(contract, worktreePath, joined(completedExecution.changedFiles, beforePublish.changedPaths));
       const humanGateHit =
         finalPolicy.humanGateHit ||
         verification.pauseSignals.some((signal) => contract.escalationAndExit.pauseOn.includes(signal));
@@ -2893,7 +2864,7 @@ export async function runLoopFromState(
 
         if (!isCodexSkillFailure(error) && execution !== null && isPartialExecutionResult(execution)) {
           await writeCompletedAttemptArtifacts(runDir, attempt, plan, execution);
-          const partialPathPolicy = await judgeAttemptPaths(contract, worktreePath, execution.changedFiles, handoffDirs?.outputDir);
+          const partialPathPolicy = await judgeAttemptPaths(contract, worktreePath, execution.changedFiles);
 
           if (partialPathPolicy.humanGateHit) {
             state = await persistTerminalState(

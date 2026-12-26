@@ -22,7 +22,7 @@ const args=process.argv.slice(2);let prompt="";
 for await(const chunk of process.stdin) prompt+=chunk.toString();
 const systemPrompt=readFileSync(args[args.indexOf("--system-prompt")+1],"utf8");
 writeFileSync(${JSON.stringify(marker)},JSON.stringify({prompt}));
-const result=systemPrompt.includes("execution phase")?{changedFiles:[],diffPatch:"",commandOutputs:[],stdoutStderrLog:""}
+const result=systemPrompt.includes("execution phase")?{commandOutputs:[],stdoutStderrLog:""}
  :systemPrompt.includes("verification phase")?{approved:true,rejectCategory:"",primaryTargetPaths:[],failingCommand:null,safeToRetry:false,evidence:[],pauseSignals:[],stopSignals:[]}
  :{summary:"s",primaryTargetPaths:["answer.txt"]};
 const message={role:"assistant",content:[{type:"text",text:JSON.stringify(result)}],provider:"gateway",model:"model-a",stopReason:"stop",usage:{input:1,output:1,cacheRead:0,cacheWrite:0,totalTokens:2,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}}};

@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 const runner = fileURLToPath(new URL("../../../scripts/claude-phase-runner.mjs", import.meta.url));
 const dirs: string[] = [];
 afterEach(async () => { for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true }); });
-const core = { changedFiles: ["answer.txt"], diffPatch: "patch", commandOutputs: [], stdoutStderrLog: "log" };
+const core = { commandOutputs: [], stdoutStderrLog: "log" };
 const report = { schema: "task-result-v1", goal: "Set answer", completedWork: [], conclusions: [], limitations: [], outputs: [] };
 async function run(raw: string, script = runner) {
   const dir = await mkdtemp(join(tmpdir(), "task-result-runner-")); dirs.push(dir);
@@ -28,7 +28,7 @@ describe("Claude optional report channel", () => {
   it("asks for arbitrary optional metadata while preserving required core fields and one CLI call", async () => {
     const got = await run(JSON.stringify({ ...core, taskResult: report }));
     expect(got.schema.properties.taskResult).toEqual({});
-    expect(got.schema.required).toEqual(["changedFiles", "diffPatch", "commandOutputs", "stdoutStderrLog"]);
+    expect(got.schema.required).toEqual(["commandOutputs", "stdoutStderrLog"]);
     expect(got.schema.additionalProperties).toBe(false);
     expect(got.answer).toMatchObject({ ...core, taskResult: report, tokenUsage: 15 });
     expect(got.calls).toBe("execute\n");

@@ -40,7 +40,7 @@ describe("a codex phase whose --output-schema the provider refuses", { timeout: 
   it.each(["plan", "execute", "verify"] as const)("%s: is sent once more in prompt mode, answers, and records the fallback", async (phase) => {
     const w = await phaseWorld("format-refused");
     const result = phase === "plan" ? await w.adapter.plan(w.context) : phase === "execute" ? await w.adapter.execute(w.context) : await w.adapter.verify(w.context);
-    expect(result).toMatchObject(phase === "plan" ? { summary: "fixture" } : phase === "execute" ? { changedFiles: ["answer.txt"] } : { approved: true });
+    expect(result).toMatchObject(phase === "plan" ? { summary: "fixture" } : phase === "execute" ? { commandOutputs: ["changed answer"] } : { approved: true });
     const [first, second, ...rest] = argvLines(w.marker);
     expect(rest).toEqual([]);
     expect(first).toContain("--output-schema");

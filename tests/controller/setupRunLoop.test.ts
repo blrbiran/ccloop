@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { LoopContract } from "../../src/contract/schema.js";
 import { prepareContinuationContract } from "../../src/control/materialize.js";
 import { runLoop, type RunControlHooks } from "../../src/controller/runLoop.js";
-import { ScriptedAdapter } from "../../src/runtime/scriptedAdapter.js";
+import { ScriptedAgent } from "../scriptedAgent.js";
 import type { AttemptContext, AttemptPlan, ExecutePhaseResult, RuntimeAdapter, VerificationResult } from "../../src/runtime/types.js";
 import { buildBundle } from "../control/optionalMaterializeFixture.js";
 import { createContract, createRepo } from "./optionalFixture.js";
@@ -22,7 +22,7 @@ const dirs: string[] = [];
 afterEach(async () => { for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true }); });
 
 /** A scripted adapter that counts its calls and records, when plan starts, whether a path exists in the worktree. */
-class Recording extends ScriptedAdapter {
+class Recording extends ScriptedAgent {
   calls = 0;
   sawAtPlan: boolean | null = null;
   setups: Array<AttemptContext["setup"]> = [];

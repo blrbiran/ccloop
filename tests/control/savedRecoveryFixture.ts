@@ -20,7 +20,7 @@ export async function savedRecoveryFixture(variant:"default"|"hidden"|"partial"=
  const log=(path:string)=>JSON.parse(bytes.get(archive.logs.find((x:any)=>x.path===path).ref.artifactId)!.toString());
  const source=raw.source as LoopStartEnvelope,accepted=log("control/accepted.json"),ledger=log("control/usage.json"),candidate=log("control/candidate.json");
  const finalPath=archive.logs.find((x:any)=>/\/execute\/call-[^/]+\/final.json$/.test(x.path));
- const normalized=normalizeExecutionFinal(bytes.get(finalPath.ref.artifactId)!.toString());if(normalized.status!=="available")throw Error("fixture raw output invalid");
+ const normalized=normalizeExecutionFinal(bytes.get(finalPath.ref.artifactId)!.toString(),"strict-execution-v1");if(normalized.status!=="available")throw Error("fixture raw output invalid");
  const recoveryOf={sourceRunId:source.claim.runId,sourceAttempt:1,capsuleHash:raw.archive.hash,snapshotHash:archive.snapshot.hash,normalizedExecutionHash:canonicalHash(normalized.execution)};
  const input:LoopStartEnvelope={...structuredClone(source),protocol:4,mode:"verify-saved-result",inputCheckpoint:null,
   claim:{...source.claim,runId:"recovery-1",generation:2,commandId:"recover-command",ownerToken:"recover-owner",grant:{work:{tokens:1000,activeMs:30000,attempts:2,sessions:1},handoff:source.claim.grant.handoff}},

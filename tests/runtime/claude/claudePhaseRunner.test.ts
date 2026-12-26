@@ -665,7 +665,7 @@ setInterval(() => {}, 1000);
     }, MARKER_WAIT_TEST_TIMEOUT_MS);
   }
 
-  it("includes brand-new untracked files in partial execute diff recovery", async () => {
+  it("builds a partial when only a brand-new untracked file changed, and leaves what changed to git", async () => {
     const worktreePath = await createCommittedRepo({
       "tracked.txt": "before\n",
     });
@@ -694,94 +694,12 @@ setInterval(() => {}, 1000);
     expect(partial).toMatchObject({
       completionStatus: "partial",
       failureType: "error",
-      changedFiles: ["brand-new.txt"],
+      partialOrigin: "runner",
     });
     expect(partial).not.toHaveProperty("usageEvidence");
     expect(partial).not.toHaveProperty("tokenUsage");
-    expect(partial.diffPatch).toContain("diff --git a/brand-new.txt b/brand-new.txt");
-    expect(partial.diffPatch).toContain("new file mode 100644");
-    expect(partial.diffPatch).toContain("--- /dev/null");
-    expect(partial.diffPatch).toContain("+++ b/brand-new.txt");
-    expect(partial.diffPatch).toContain("+brand new contents");
-  });
-
-  // Live claude, 2026-10-01 (Orca session b5e8d368): an execute cut by its timeout had written seven ~400-word files; the
-  // runner's partial reached the adapter cut at 8192 bytes, so the adapter could not parse it and dropped it. On macOS a
-  // pipe write is asynchronous, and exiting right after a write that returned true loses what is still queued. A partial
-  // this size, delivered after SIGTERM, must arrive whole.
-  it("delivers a partial larger than one pipe chunk whole after SIGTERM", async () => {
-    const worktreePath = await createCommittedRepo({ "tracked.txt": "before\n" });
-    const markerPath = join(await mkdtemp(join(tmpdir(), "ccloop-large-partial-")), "marker.log");
-    const binDir = await createFakeClaudeBinary(`
-import { appendFileSync } from "node:fs";
-appendFileSync(process.env.CLAUDE_MARKER_PATH, "started\\n");
-process.on("SIGTERM", () => process.exit(143));
-setInterval(() => {}, 1000);
-`);
-    const line = "x".repeat(99);
-    await writeFile(join(worktreePath, "large.txt"), `${line}\n`.repeat(200));
-
-    const { child, result } = spawnPhaseRunner(
-      {
-        phase: "execute",
-        prompt: "run execute",
-        attempt: 1,
-        runDir: worktreePath,
-        worktreePath,
-        partialOutcomeRecoveryWindowMs: 1000,
-      },
-      {
-        PATH: `${binDir}:${process.env.PATH ?? ""}`,
-        CLAUDE_MARKER_PATH: markerPath,
-      },
-    );
-    await waitForFileToContain(markerPath, "started");
-    child.kill("SIGTERM");
-
-    const outcome = await result;
-    expect(outcome.code).toBe(0);
-    expect(Buffer.byteLength(outcome.stdout)).toBeGreaterThan(16_384);
-    const partial = JSON.parse(outcome.stdout);
-    expect(partial).toMatchObject({ completionStatus: "partial", failureType: "timeout", changedFiles: ["large.txt"] });
-    expect(partial.diffPatch.split(`+${line}\n`)).toHaveLength(201);
-  }, MARKER_WAIT_TEST_TIMEOUT_MS);
-
-  it("includes both staged and unstaged edits in partial execute diff recovery", async () => {
-    const worktreePath = await createCommittedRepo({
-      "staged.txt": "before staged\n",
-      "unstaged.txt": "before unstaged\n",
-    });
-    const binDir = await createFakeClaudeBinary('process.stderr.write("claude exploded"); process.exit(1);');
-
-    await writeFile(join(worktreePath, "staged.txt"), "after staged\n");
-    await execFileAsync("git", ["add", "staged.txt"], { cwd: worktreePath });
-    await writeFile(join(worktreePath, "unstaged.txt"), "after unstaged\n");
-
-    const { result } = spawnPhaseRunner(
-      {
-        phase: "execute",
-        prompt: "run execute",
-        attempt: 1,
-        runDir: worktreePath,
-        worktreePath,
-        partialOutcomeRecoveryWindowMs: 1000,
-      },
-      {
-        PATH: `${binDir}:${process.env.PATH ?? ""}`,
-      },
-    );
-
-    const outcome = await result;
-    expect(outcome.code).toBe(0);
-
-    const partial = JSON.parse(outcome.stdout);
-    expect(partial).toMatchObject({
-      completionStatus: "partial",
-      failureType: "error",
-      changedFiles: ["staged.txt", "unstaged.txt"],
-    });
-    expect(partial.diffPatch).toContain("diff --git a/staged.txt b/staged.txt");
-    expect(partial.diffPatch).toContain("diff --git a/unstaged.txt b/unstaged.txt");
+    expect(partial).not.toHaveProperty("changedFiles");
+    expect(partial).not.toHaveProperty("diffPatch");
   });
 
   it("waits for close before interrupting a close-pending successful execute", async () => {
@@ -923,10 +841,9 @@ setInterval(() => {}, 1000);
       expect(outcome).toMatchObject({ code: 0, signal: null });
       const payload = JSON.parse(outcome.stdout);
       expect(payload).toMatchObject({
-        completionStatus: "partial", failureType: "timeout", changedFiles: ["dirty.txt"],
+        completionStatus: "partial", failureType: "timeout", partialOrigin: "runner",
       });
       expect(payload.failureMessage).toContain("SIGTERM");
-      expect(payload.changedFiles).not.toContain("inner-success.txt");
     }, MARKER_WAIT_TEST_TIMEOUT_MS);
   }
 
@@ -941,7 +858,7 @@ setInterval(() => {}, 1000);
     const outcome = await result;
     expect(outcome).toMatchObject({ code: 0, signal: null });
     const payload = JSON.parse(outcome.stdout);
-    expect(payload).toMatchObject({ completionStatus: "partial", failureType: "error", changedFiles: ["dirty.txt"] });
+    expect(payload).toMatchObject({ completionStatus: "partial", failureType: "error", partialOrigin: "runner" });
   }, MARKER_WAIT_TEST_TIMEOUT_MS);
 
   it("finishes its owned stdout response before handling a later interrupt", async () => {
@@ -990,41 +907,9 @@ process.stdout.write(JSON.stringify({ structured_output: {
     const outcome = await result;
     expect(outcome).toMatchObject({ code: 0, signal: null });
     const payload = JSON.parse(outcome.stdout);
-    expect(payload).toMatchObject({ completionStatus: "partial", failureType: "error", changedFiles: ["dirty.txt"] });
-    expect(payload.changedFiles).not.toContain("false-success.txt");
+    expect(payload).toMatchObject({ completionStatus: "partial", failureType: "error", partialOrigin: "runner" });
+    expect(payload.commandOutputs).not.toContain("false-success");
   }, MARKER_WAIT_TEST_TIMEOUT_MS);
 
-  it("returns repo-relative target paths for renamed and quoted files", async () => {
-    const worktreePath = await createCommittedRepo({
-      "old name.txt": "before rename\n",
-    });
-    const binDir = await createFakeClaudeBinary('process.stderr.write("claude exploded"); process.exit(1);');
-
-    await execFileAsync("git", ["mv", "old name.txt", "new name.txt"], { cwd: worktreePath });
-    await writeFile(join(worktreePath, 'quote "name".txt'), "new file\n");
-
-    const { result } = spawnPhaseRunner(
-      {
-        phase: "execute",
-        prompt: "run execute",
-        attempt: 1,
-        runDir: worktreePath,
-        worktreePath,
-        partialOutcomeRecoveryWindowMs: 1000,
-      },
-      {
-        PATH: `${binDir}:${process.env.PATH ?? ""}`,
-      },
-    );
-
-    const outcome = await result;
-    expect(outcome.code).toBe(0);
-
-    const partial = JSON.parse(outcome.stdout);
-    expect(partial.completionStatus).toBe("partial");
-    expect(partial.failureType).toBe("error");
-    expect(partial.changedFiles).toEqual(["new name.txt", 'quote "name".txt']);
-    expect(partial.changedFiles).not.toContain("old name.txt");
-  });
 
 });

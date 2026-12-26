@@ -17,7 +17,8 @@ const contract = loopContractSchema.parse({
   safetyPolicy: { allowlistPaths: ["answer.txt"], maxFilesTouched: 1 },
   verification: { verifierType: "agent", requiredChecks: ["true"], rejectOn: ["answer missing"] }, escalationAndExit: {},
 });
-// The executor prompt of this contract at ccloop b393c32 (before this change), line by line; the taskResult line is the one
+// The executor prompt of this contract at ccloop b393c32 (before this change), line by line, with the answer's shape as the
+// person's approval of 2026-12-26 left it (Orca tester issue 821); the taskResult line is the one
 // Orca session 3cfc2e73 batch D6 rewrote (Orca tester issue 123: taskResult nested, decisions/debug/flow top-level).
 const BEFORE = [
   "Return JSON only.",
@@ -26,7 +27,7 @@ const BEFORE = [
   "Success condition: s",
   "Required checks (run by the verifier in this worktree after you finish):",
   "- true",
-  "If you cannot run a command (for example it needs approval), do not report partial or error for that reason; deliver your changes and say in stdoutStderrLog which commands you could not run.",
+  "If you cannot run a command (for example it needs approval), that alone is not unfinished work; deliver your changes and say in stdoutStderrLog which commands you could not run.",
   "Never declare final success; only report what changed in this attempt.",
   "Allowed target paths:",
   "- answer.txt",
@@ -35,12 +36,12 @@ const BEFORE = [
   "Current attempt plan (source of truth for this execution):",
   "null",
   "Execute against the current attempt plan above and report only this attempt's concrete outcome.",
-  "Return either a complete object with {\"changedFiles\": string[], \"diffPatch\": string, \"commandOutputs\": string[], \"stdoutStderrLog\": string} or a partial object that also includes {\"completionStatus\": \"partial\", \"failureType\": \"timeout\" | \"error\", \"failureMessage\": string}.",
-  "When possible, include optional taskResult metadata as one nested object under the \"taskResult\" key of that complete or partial object, never as top-level fields: \"taskResult\":{\"schema\":\"task-result-v1\",\"goal\":string,\"completedWork\":string[],\"conclusions\":string[],\"outputs\":[{\"path\":string,\"label\":string}],\"limitations\":string[]}. decisions, debug and flow, when you report them, are top-level keys beside changedFiles, not inside taskResult.",
+  "Return an object with {\"commandOutputs\": string[], \"stdoutStderrLog\": string}. ccloop reads what you changed from git: do not list files or copy a diff.",
+  "Only when part of the goal is left undone, add \"unfinished\": string, saying what is left and why. The required checks still judge what you delivered.",
+  "When possible, include optional taskResult metadata as one nested object under the \"taskResult\" key of that object, never as top-level fields: \"taskResult\":{\"schema\":\"task-result-v1\",\"goal\":string,\"completedWork\":string[],\"conclusions\":string[],\"outputs\":[{\"path\":string,\"label\":string}],\"limitations\":string[]}. decisions, debug and flow, when you report them, are top-level keys beside commandOutputs, not inside taskResult.",
   "This explanation describes this attempt only; it is not a product file, a verification claim, or an additional acceptance condition. Do not add task/run/group or verification identities. Missing explanation does not change the execution outcome.",
   "Keep taskResult UTF-8 JSON at most 65536 bytes: a nonempty goal at most 4000 characters; each text array and outputs at most 32 entries; text entries at most 4000 characters; output path at most 1024 and label at most 256 characters. Empty arrays are valid.",
   "Output paths must be relative POSIX file paths: no empty/dot/dot-dot components, absolute/drive or URL prefix, NUL or backslash. Report limitations honestly and leave actual verification to the verifier.",
-  "If the attempt is interrupted, preserve any recognizable partial artifacts in those fields.",
   "If execute is aborted, you may have up to 1000ms to flush one final execute-phase result.",
   "Your final message must be exactly one JSON object: no Markdown code fence, no text before or after it.",
 ];
@@ -117,11 +118,11 @@ describe("the executor prompt asks for graded decisions (spec §4.2)", () => {
 describe("the executor prompt says taskResult is nested and decisions, debug and flow are top-level (Orca #123)", () => {
   const taskResultLine = () => lines(buildExecutorPrompt(context)).find((line) => line.startsWith("When possible, include optional taskResult metadata"))!;
   it("puts taskResult under its own key, never as top-level fields", () => {
-    expect(taskResultLine()).toContain('as one nested object under the "taskResult" key of that complete or partial object, never as top-level fields: "taskResult":{"schema":"task-result-v1"');
+    expect(taskResultLine()).toContain('as one nested object under the "taskResult" key of that object, never as top-level fields: "taskResult":{"schema":"task-result-v1"');
     expect(taskResultLine()).not.toContain("in that same complete or partial object");
   });
   it("names decisions, debug and flow as top-level siblings, not inside taskResult", () => {
-    expect(taskResultLine()).toContain("decisions, debug and flow, when you report them, are top-level keys beside changedFiles, not inside taskResult.");
+    expect(taskResultLine()).toContain("decisions, debug and flow, when you report them, are top-level keys beside commandOutputs, not inside taskResult.");
   });
 });
 
