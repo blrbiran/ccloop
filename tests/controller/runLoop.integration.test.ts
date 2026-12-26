@@ -3913,7 +3913,9 @@ describe("runLoop", () => {
   it("persists phase usage evidence from the claude agent adapter without recomputing controller totals", async () => {
     const repoPath = await createRepo();
     const runDir = await mkdtemp(join(tmpdir(), "ccloop-run-"));
-    const contract = createContract(repoPath);
+    // Three real processes run here and time is not what is tested: the fixture's 1 s per attempt was too short at load 60.
+    const base = createContract(repoPath);
+    const contract = { ...base, executionPolicy: { ...base.executionPolicy, perAttemptTimeoutMs: 60_000, totalRuntimeBudgetMs: 60_000 } };
     const fakeBinDir = await createUsageAwareFakeClaude();
     const adapter = new ClaudeAgentAdapter({
       schema: "ccloop-agent-config-v1", kind: "claude",
