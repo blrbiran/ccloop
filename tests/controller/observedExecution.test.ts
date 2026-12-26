@@ -97,6 +97,8 @@ it("I5: what the agent committed and then deleted is in no published history", a
     return answer();
   } }, undefined, contract);
   expect(got.state.status).toBe("succeeded");
+  // The branch it made is its own and stays where it left it.
+  expect((await git(contract.context.repoPath, "log", "--format=%s", "agents-own")).trim()).toBe("agent\nagent\ninit");
   const ref = (await git(contract.context.repoPath, "for-each-ref", "--format=%(refname)", "refs/ccloop")).trim();
   expect((await git(contract.context.repoPath, "log", "--format=", "--name-only", ref)).trim().split("\n").sort()).toEqual(["src/index.ts", "src/index.ts"]);
   expect((await git(contract.context.repoPath, "rev-parse", `${ref}^`)).trim()).toBe((await git(contract.context.repoPath, "rev-parse", "HEAD")).trim());
