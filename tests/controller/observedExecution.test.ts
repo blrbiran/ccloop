@@ -59,6 +59,14 @@ it("what a check leaves behind does not take a rejected attempt's retry away, an
   expect(got.state).toMatchObject({ status: "blocked_waiting_human", stopReason: "allowlist miss: coverage/lcov.info" });
 });
 
+it("judges the tree that is published: a file verify removed does not count against the limit", async () => {
+  const got = await run({ execute: async (c) => { await put(c.worktreePath, "src/draft.ts"); return answer(); }, verify: async (c) => {
+    await rm(join(c.worktreePath, "src/draft.ts"));
+    await put(c.worktreePath, "src/index.ts");
+  } }, (contract) => { contract.safetyPolicy.allowlistPaths = ["src/**"]; contract.safetyPolicy.maxFilesTouched = 1; });
+  expect(got.state).toMatchObject({ status: "succeeded" });
+});
+
 describe("I3: unfinished work", () => {
   it("with changes goes to verify, which decides", async () => {
     const got = await run({ execute: async (c) => { await put(c.worktreePath, "src/index.ts"); return partial("the docs"); } });

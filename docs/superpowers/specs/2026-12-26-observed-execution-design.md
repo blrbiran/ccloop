@@ -82,7 +82,7 @@ Applied at one place in runLoop, right after execute returned and before anythin
 - **After verify, before the decision, the paths are observed and judged again.** A check or the verifier may have written a
   file, and the commit takes it. Extra worktrees already worked this way.
   Only an approved attempt is judged again: a rejected one lands nothing, and coverage output left by its checks must not
-  take its retry away. The stored execution is what execute left; the commit holds what verify left as well.
+  take its retry away. What is judged is the tree that is published, so a file verify removed is not counted. The stored execution is what execute left; the commit holds what verify left as well.
 - **Commits an agent made are folded into its change.** The attempt's start is kept in the worktree's private ref
   `refs/worktree/ccloop-start`; after execute, before a publish and before a dead worker's worktree is recorded, HEAD goes
   back to it. Otherwise a denylisted file committed and deleted again stays in the published history, and one committed

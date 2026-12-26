@@ -2610,7 +2610,7 @@ export async function runLoopFromState(
       const judgeAgain = !recovery && verification.approved;
       const beforePublish = judgeAgain ? await observeWorktree(worktreePath, startHead) : null;
       const finalPolicy = !judgeAgain ? pathPolicy : beforePublish === null ? UNOBSERVABLE
-        : await judgeAttemptPaths(contract, worktreePath, joined(completedExecution.changedFiles, beforePublish.changedPaths));
+        : await judgeAttemptPaths(contract, worktreePath, beforePublish.changedPaths);
       const humanGateHit =
         finalPolicy.humanGateHit ||
         verification.pauseSignals.some((signal) => contract.escalationAndExit.pauseOn.includes(signal));
