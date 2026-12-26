@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { buildExecutorPrompt, buildVerifierPrompt } from "../../../src/runtime/claude/prompts.js";
+import { loadScaledMs } from "../../helpers/loadScale.js";
 
 const execFileAsync = promisify(execFile);
 const phaseRunnerPath = fileURLToPath(new URL("../../../scripts/claude-phase-runner.mjs", import.meta.url));
@@ -704,6 +705,10 @@ setInterval(() => {}, 1000);
 
   it("waits for close before interrupting a close-pending successful execute", async () => {
     const markerPath = join(await mkdtemp(join(tmpdir(), "ccloop-wrapper-close-pending-success-")), "marker.log");
+    // Orca session 1eec4433, 2026-12-26: every step waits for the one before it. The old fixed 10 ms let SIGTERM reach a CLI
+    // that had not exited yet on a busy machine, and "interrupted" was then the right answer.
+    const lifecyclePath = `${markerPath}.lifecycle.jsonl`;
+    const releaseTail = `${markerPath}.release-tail`;
     const worktreePath = await createCommittedRepo({
       "dirty.txt": "before\n",
     });
@@ -722,7 +727,7 @@ const envelope = JSON.stringify({
 appendFileSync(markerPath, "started\\n");
 const splitAt = envelope.length - 8;
 process.stdout.write(envelope.slice(0, splitAt));
-const tail = ${JSON.stringify('const { appendFileSync } = require("node:fs"); setTimeout(() => { process.stdout.write(process.argv[1]); appendFileSync(process.env.CLAUDE_MARKER_PATH, "tail\\n"); }, 25); setTimeout(() => process.exit(0), 35);')};
+const tail = 'const { appendFileSync, existsSync } = require("node:fs"); const poll = setInterval(() => { if (!existsSync(process.env.CLAUDE_MARKER_PATH + ".release-tail")) return; clearInterval(poll); process.stdout.write(process.argv[1]); appendFileSync(process.env.CLAUDE_MARKER_PATH, "tail"); }, 5);';
 spawn(process.execPath, ["-e", tail, envelope.slice(splitAt)], {
   stdio: ["ignore", "inherit", "ignore"],
   env: process.env,
@@ -739,22 +744,24 @@ process.exit(0);
         attempt: 1,
         runDir: worktreePath,
         worktreePath,
-        partialOutcomeRecoveryWindowMs: 1000,
+        partialOutcomeRecoveryWindowMs: loadScaledMs(1000),
       },
       {
         PATH: `${binDir}:${process.env.PATH ?? ""}`,
         CLAUDE_MARKER_PATH: markerPath,
+        CCLOOP_CLAUDE_TEST_LIFECYCLE_PATH: lifecyclePath,
       },
     );
 
-    await waitForFileToContain(markerPath, "started");
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await waitForFileToContain(lifecyclePath, '"event":"inner-exit"');
     child.kill("SIGTERM");
+    await waitForFileToContain(lifecyclePath, '"event":"interrupt-start"');
+    await writeFile(releaseTail, "release");
 
     const outcome = await Promise.race([
       result,
       new Promise<never>((_, reject) => {
-        setTimeout(() => reject(new Error("wrapper did not finish after close-pending success interruption")), 3_000);
+        setTimeout(() => reject(new Error("wrapper did not finish after close-pending success interruption")), loadScaledMs(3_000));
       }),
     ]);
 

@@ -8,6 +8,7 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 // The harness is intentionally a standalone Node program, also callable by offline tests.
 // @ts-expect-error JavaScript validation entrypoint has no declaration file.
 import { runValidation, main } from "../../scripts/validate-codex-adapter.mjs";
+import { loadScaledMs } from "../helpers/loadScale.js";
 const exec=promisify(execFile),dirs:string[]=[];
 const root=fileURLToPath(new URL("../../",import.meta.url));
 beforeAll(async()=>{await exec("npm",["run","build"],{cwd:root,timeout:30000});},35000);
@@ -44,13 +45,15 @@ describe("isolated Codex acceptance harness",()=>{
     const summary=await json(join(f.output,"summary.json"));expect(summary.status).toBe("succeeded");expect(summary.error).toContain("answer mismatch");
   },30000);
   it("outer watchdog kills a previously observed TERM-ignoring detached Codex",async()=>{
-    const f=await fixture("ignore-term");const pending=runValidation(f.options,{outerTimeoutMs:1800});
+    // Budgets stretch with the load (Orca session 1eec4433, 2026-12-26): at load 66 the fixture needed longer than a fixed
+    // 1500 ms to start, so the outer timeout could fire before there was a Codex to kill.
+    const f=await fixture("ignore-term"),startMs=loadScaledMs(3000);const pending=runValidation(f.options,{outerTimeoutMs:startMs+300});
     let pid:number|undefined;
     try {
-      await expect.poll(()=>json(f.marker).catch(()=>null),{timeout:1500}).not.toBeNull();pid=(await json(f.marker)).pid;process.kill(pid!,0);
-      const result=await Promise.race([pending,new Promise(resolve=>setTimeout(()=>resolve("test-watchdog"),5000))]);expect(result).toBe(1);
+      await expect.poll(()=>json(f.marker).catch(()=>null),{timeout:startMs}).not.toBeNull();pid=(await json(f.marker)).pid;process.kill(pid!,0);
+      const result=await Promise.race([pending,new Promise(resolve=>setTimeout(()=>resolve("test-watchdog"),startMs+loadScaledMs(5000)))]);expect(result).toBe(1);
       const summary=await json(join(f.output,"summary.json"));expect(summary.error).toContain("outer timeout");expect(summary.cleanup.unresolved).toEqual([]);
-      await expect.poll(()=>exec("ps",["-o","stat=","-p",String(pid)]).then(r=>r.stdout.trim().length>0&&!r.stdout.trim().startsWith("Z"),()=>false),{timeout:1000}).toBe(false);
+      await expect.poll(()=>exec("ps",["-o","stat=","-p",String(pid)]).then(r=>r.stdout.trim().length>0&&!r.stdout.trim().startsWith("Z"),()=>false),{timeout:loadScaledMs(1000)}).toBe(false);
     } finally {if(pid){try{process.kill(-pid,"SIGKILL");}catch{}}await pending;}
-  },10000);
+  },loadScaledMs(20000));
 });
