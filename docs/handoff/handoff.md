@@ -77,6 +77,7 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 - codex 429 用 `gpt-6-luna` 真回归一次；5xx 已识别，其他措辞仍无样本。
 - #478 撞 live ceiling 后续跑，用真 codex 验收一次（reference §9）。
 - OMP skills 的真 provider 验收；OMP execute 成功后预算停下的恢复，没有真 OMP 回归。
+- **codex 的新答案形状还没经过真 provider**：2026-12-26 试了 8 次，本机网关都在 plan 阶段回 503。schema 离线核过（对象全封闭、键全必填、没有新关键字）；claude 和 omp 真跑通过。网关恢复后先跑这一条。
 - 没有付费验收过的：codex `structuredOutput: "prompt"`；#465 MCP 名单重读。
 
 ### 未做
