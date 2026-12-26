@@ -26,13 +26,11 @@ git status --short; git worktree list; git branch -vv
 export ECC_GATEGUARD=off DISABLE_OMC=1
 which node; node --version                        # 本机各版本见「环境」
 rtk proxy npm run typecheck; rtk proxy npm run build
-./node_modules/.bin/vitest run --reporter=json --outputFile=<scratchpad>/vitest.json > <scratchpad>/vitest.log 2>&1; echo $?
-node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才算基线绿
+npm test -- --base <早于 HEAD 的提交> > <scratchpad>/gate.log 2>&1; echo $?   # 只看退出码：0 才是绿
 ```
 
-- `npm test` 只跑改动部分（`scripts/test-affected.mjs`，人裁），先 build。整套是 `npm run test:full`，红时自动跑 check-known-reds。上面那条直接的 `vitest run` 是基线跑法。
-- *** **测试条数、红名单长度都【现测，不信任何文档里的数】。** *** 名单住在 `scripts/check-known-reds.mjs`
-  （按全名、在祖先边界做子集判定；文件头的 ERRATUM 链记录了名单怎么增删的）。
+- `npm test` 只跑改动部分（`scripts/test-affected.mjs`，人裁），先 build。整套是 `npm run test:full`。
+- **红就是红，没有「允许红的名单」**：`check-known-reds` 2026-12-26 退役（人批准）。退役后把那 5 个文件各开 6 份、在负载 45–90 下反复跑，查出 5 处量的是机器而不是产品的写法，都改了测试。以后再红先查是不是同一类。测试条数现测，不信文档。
 - ⚠️ **判断远端只能 `git ls-remote`**；`git status` 的 `ahead N` 是缓存 ref。结果只在跑出来那一秒为真。
 - ⚠️ *** **rtk 过滤层会骗你**：`git status --porcelain` 空时打印 `ok`，`git diff | wc -c` 把 0 报成 1，长 grep 截成「[+N more]」，
   含括号的正则报错。还原证明／字节比较一律 `rtk proxy … > 文件` 再 `cat`／`wc -c`。 ***
@@ -46,18 +44,20 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 - 本机 `rm`、`cp` 是 `-i` alias：`rm -rf` 会**静默挂在确认提示上**，`cp` 会**静默拒绝覆盖** ⇒ 用 `/bin/rm -rf`、`cat src > dst`；删软链用 `unlink`。
 - **AGENTS.md Rule 13（2026-10-18 已与 Orca 闸门对齐，人裁）**：`merge --ff-only` 合进 main、`branch -d`、不带 force 的 `worktree remove` agent 可以直接做；**push 仍由人做（不要提醒）**；开门与强制形式仍每次单独授权。
 - codex-cli 是 0.176.1，omp 是 19.4.1；人的 agents 表里 claude 和 codex 指向 `v24.22.3/bin`。旧版本上的付费发现见 reference §3。
-- 真 codex 只用 `gpt-6-luna`（在 0.160.0 下验过）。**任何真 provider 都付费，每次先问人。** OMP 用的 LiteLLM 端点由人起停，真跑同样先问人。
+- 真 codex 用本机默认的 `group/all-deepseek`（0.176.1，2026-12-26 付费跑通一个小任务：plan、execute、检查、verify、落地，新答案形状没问题，工具报 126,460 token）；以前验过的是 `gpt-6-luna`（0.160.0）。**任何真 provider 都付费，每次先问人。** OMP 用的 LiteLLM 端点由人起停，真跑同样先问人。
 
 ---
 
 ## 当前状态
 
+- **工作树里的命令只有一个执行器**（2026-12-26，Orca 会话 `1eec4433`；`src/controller/worktreeCommand.ts`，spec `docs/superpowers/specs/2026-12-26-one-command-runner-design.md`，先读 §2、§5）：准备命令、必需检查、已存结果的检查都走它。**会碰到的新行为**：检查成败只看退出码，输出再多也不判红（每个流超过 10 MiB 时留开头 1 MiB 和末尾 9 MiB，中间写明省了多少）；中止、超时、控制者死亡都会立刻杀掉整个命令组（SIGKILL，没有 SIGTERM）；检查在后台留下的进程随检查结束被杀，要用服务器的检查自己起；检查的 stdin 是关着的。每次检查登记在 `attempts/<n>/checks/<k>/`，phase 是 `verify-check`，`saved-result-checks/` 没有了。
+- **检查进行中收到交接请求**：剩下的检查照跑，验证写完再停；只有要发提示词的阶段才拒绝登记。停止证明不把 ccloop 自己的命令当成 agent 的登记。
 - **一次尝试改了什么，由 ccloop 从 git 读，不再问 agent**（2026-12-26；Orca 台账 #821；spec `docs/superpowers/specs/2026-12-26-observed-execution-design.md`，先读 §6）：三种 agent 的 execute 答案都不再写 `changedFiles`、`diffPatch`、`completionStatus`；没做完就写 `unfinished`（说明还剩什么）。检查决定成败，agent 的说法不决定。路径策略看到的是全部改动，包括未跟踪的新文件；工作树读不了就停下，不当作「没改」。规则和坑见 reference §5、§6。
 - **回执超时默认 10 秒**（Orca 本来就用环境变量传 10000）。Orca 的 pin 是哪一笔，看 Orca `package-lock.json`。
 - **准备与检查**（主题行 `feat(setup): setup only prepares, and the checks decide`；依据在 Orca 仓 `2026-12-24-checks-decide-design.md`）：准备命令全部跑，失败的告诉 agent，尝试继续；它们留下的、Git 看得见的改动会被还原（`ccloop/setup-tree`，Orca 也用它）；准备失败后必查命令红了，证据里写 `setup command failed: `（Orca 靠这个前缀识别，不要改）；只有工作树还原不了才以 `setup-failed` 结束。检查和准备一律 `sh -c`；codex 各阶段带 `allow_login_shell=false`。细节见 reference §11。
-- **交接撞上准备命令刚启动**（`fix(setup): a handoff that kills a setup command before its process is identified…`）：以前被记成「准备命令失败」，尝试会越过交接继续跑；现在算交接。同形状的 `saved-result-check-process-identity-unavailable`（`verifySavedResult.ts`）没见红过，没动。
+- **交接撞上准备命令刚启动**（`fix(setup): a handoff that kills a setup command before its process is identified…`）：以前被记成「准备命令失败」，尝试会越过交接继续跑；现在算交接；三种命令同一规则，读不到进程身份时会重试几次。
 - **codex 的 `unexpected status 5xx/401/402/403`** 与 `last status …` 归同一原因，5xx 会重试：plan 和 verify 原地重试，execute 只在没见到动手时重试（`workObserved===false`）；429 仍由 `rateLimit.ts` 自己的窄定义管。
-- **测试时限**：默认 20 秒，按机器负载放大（`tests/setup/loadScaledTimeout.ts`），与 Orca 同一做法。最后一次整套门 exit 0（326 个文件，跳过 2 条，负载 24–55）。跳过的是 `storageFormat` 的配对用例，要设 `CCLOOP_STORAGE_FORMAT_LEGACY_CLI=<旧 pin>/dist/cli.js` 才跑。
+- **测试时限**：默认 20 秒，按机器负载放大（`tests/setup/loadScaledTimeout.ts`），与 Orca 同一做法。最后一次整套门 exit 0（2026-12-26，329 个文件，3276 条过、跳过 2 条，负载 12–23）。跳过的是 `storageFormat` 的配对用例，要设 `CCLOOP_STORAGE_FORMAT_LEGACY_CLI=<旧 pin>/dist/cli.js` 才跑。
 - 2026-12-24 另有两笔：agent 不再被要求写怎么撤销决定（reference §5）；live ceiling 停止时记下判定那一刻的上限（reference §8）。
 - 按人的水位写 `.git/orca/checkpoints/`（不提交）；有 `node_modules` 软链时明确暂存文件。配对 E2E 在本仓的 `git clone --local` 副本检出 pin，用 Node 22 构建，`ORCA_CCLOOP_BIN` 指向 `dist/cli.js` 的真实路径。Orca 从 `ccloop/test-outcomes` 读失败身份。
 
@@ -65,26 +65,17 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 
 ## 仍然挂着的
 
-### 等人定
-
-| 事 | 现场 |
-|---|---|
-| **负载 flake 是否进 `check-known-reds`** | `ompPhase`、`stalledCauseAndFloor`、`updates.test.ts` 等名单外的红（reference §16） |
-| **profile 的框架开销值** | 真 codex 一行提示要 10109–11590 input token，profile 值归人（reference §3） |
-
 ### 要付费，先问人
 
 - codex 429 用 `gpt-6-luna` 真回归一次；5xx 已识别，其他措辞仍无样本。
 - #478 撞 live ceiling 后续跑，用真 codex 验收一次（reference §9）。
 - OMP skills 的真 provider 验收；OMP execute 成功后预算停下的恢复，没有真 OMP 回归。
-- **codex 的新答案形状还没经过真 provider**：2026-12-26 试了 8 次，本机网关都在 plan 阶段回 503。schema 离线核过（对象全封闭、键全必填、没有新关键字）；claude 和 omp 真跑通过。网关恢复后先跑这一条。
 - 没有付费验收过的：codex `structuredOutput: "prompt"`；#465 MCP 名单重读。
 
 ### 未做
 
 | 事 | 现场 |
 |---|---|
-| **普通 required check 的取消（Orca #764）** | 旧实测只证 saved-result 中止后样例 PID 无活进程 |
 | **#122 退回 prompt 模式没报给 Orca** | 要 Orca 的 strict collect 先收一个可选键（提议 `structuredOutputFallback`） |
 | **Go／Cargo 的失败测试身份（#543）** | 不合入现有写法。先设计可验证的来源，不明就不给身份（reference §11） |
 | **减 `writeRunState` 整份重写** | 未开工，排在 Orca 读路径与 SyncSkill 之后。#654/#655 的 SQLite writer 已裁定**不切**（reference §13） |
@@ -130,8 +121,8 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 
 # 📌 Orca 那条线（单节滚动 —— 每轮就地更新、不新增 Orca 章节）
 
-- **Orca（2026-12-26，会话 `bb3525a7`）**：Orca 已 repin 到含「改动由 git 读」的那一笔；`execution.json` 的形状没变（`changedFiles`、`diffPatch` 由 ccloop 填），Orca 产品代码不用改。仍要知道的：Orca 的驱动并行收结果，**同一时刻可能有四五个 `control collect` 进程，各读不同的 run**；`work.memory` 的内容由 ccmem 按任务目标挑，本仓收到的形状没变；任务停下后，人用 `accept-attempt`（重判已存的改动，不起 ccloop）或 `retry`（新 run 收到更正后的合同）改正写错的检查／准备命令；`setup command failed: ` 前缀 Orca 靠它识别，不要改。
-- **Orca 仍要本仓提供的**：普通 required check 的取消（#764，见「未做」）。#777 的评审拆半依赖本仓把输出截断报成 `codex-exit-error`＋固定 detail；omp 没有原因，故不拆。
+- **Orca（2026-12-26，会话 `1eec4433`）**：Orca 已 repin 到含「一个执行器」的那一笔，产品代码不用改：检查证据的段格式和 `verify-check` 这个 phase 名没变。`execution.json` 的形状没变（`changedFiles`、`diffPatch` 由 ccloop 填）。仍要知道的：Orca 的驱动并行收结果，**同一时刻可能有四五个 `control collect` 进程，各读不同的 run**；`work.memory` 的内容由 ccmem 按任务目标挑，本仓收到的形状没变；任务停下后，人用 `accept-attempt`（重判已存的改动，不起 ccloop）或 `retry`（新 run 收到更正后的合同）改正写错的检查／准备命令；`setup command failed: ` 前缀 Orca 靠它识别，不要改。
+- **Orca 仍要本仓提供的**：没有新的（普通检查的取消已做）。#777 的评审拆半依赖本仓把输出截断报成 `codex-exit-error`＋固定 detail；omp 没有原因，故不拆。
 - Orca 对本仓的依赖是 `ccloop/test-outcomes`、`ccloop/setup-tree`、`refs/ccloop/*` 与精确 pin 的构建（制品缺 `build-info.json` 会被拒）。
 - **Orca 依赖本仓、改之前先同步 Orca 的**：**claude 的 execute 答案也走严格解码**（2026-11-08：扁平／多义的最终消息现在整次失败，不再被 `parsed as T` 放行 —— 改这三个适配器的接受面前先同步 Orca）；`single-call-output-invalid`；单次调用记录的 `errorCode`／`usageLowerBound`／`failureCause`；collect 顶层 `decisions`、`debug`（含 `located`）、`flow`、`failureCause`（含 phase `setup`、cause `setup-failed`、`quota` 的 `detail` 文本）、`toolRules`、`transcripts`、`usageLowerBound`、`dirs[]`；features `transcripts:"v1"`；envelope `work.priorFailures`、`work.operatorNote`、`work.additionalRepos`；契约 `executionPolicy.toolRules`、`context.setupCommands`；required check evidence 的段格式；codex wire `flow` 的封闭形状与 strict 投影（及可选键 null 折回）；`contextWindowSource`；`agent-version-drift` 措辞；`control agent-installation-observe`；`refs/ccloop/*`；`execute-format-failure.json`；agents 表 codex `structuredOutput`；fake 参数约定（Orca 测试的 `ORCA_AGENTS_TABLE` 用 fake-codex `integration` 模式）；`blockRun` 原因串；`isRepeatedFailure`；已存结果恢复收据的 `client`／`personPrincipal` 规则与 `approximate-floor`／`orca-auto` 支。Orca 的 collect/features 解析是 strict——加键先让 Orca 接受。
 - 同样有 Orca 读者：`setup command failed: ` 前缀；`phase:"setup"`；`settle-approximate-usage` 收据；collect 顶层 `pathPolicyMisses`；saved-result source eligibility 的 `rawExecutionTokens:null`。改之前先同步 Orca。
@@ -155,12 +146,12 @@ node scripts/check-known-reds.mjs <scratchpad>/vitest.json; echo $?   # RC 0 才
 | §8 | 用量、上限与结算 | 改用量记账、live ceiling、软停、下界、收据、时间预算 |
 | §9 | 交接与续跑 | 改 handoff 请求、源目录归属、Live 笔记、#478 续跑、ref-v1 |
 | §10 | 已存结果恢复 | 改 `savedResultRecovery.ts`、exhausted 或坏 final 的恢复 |
-| §11 | 准备命令、必需检查与测试结果 | 改 setup、检查重试、flaky 判定、`test-outcomes` |
+| §11 | 准备命令、必需检查与测试结果 | 改命令执行器、setup、检查重试、flaky 判定、`test-outcomes` |
 | §12 | worker 与进程所有权 | 改 worker 退出、轮询、进程组探活、stop proof、回执超时 |
 | §13 | 持久化与存储格式 | 想换存储、改 `writeRunState`、动 `storageFormat` |
 | §14 | 转录、collect 与 control 输入 | 改转录、collect 顶层字段、stdin 解码 |
 | §15 | 多仓 | 改 `additionalRepos` |
-| §16 | 测试、已知红与负载 | 门红了、要跑 `test:full`、改名单或夹具、上 Linux |
+| §16 | 测试与负载 | 门红了、要跑 `test:full`、改夹具、上 Linux |
 | §17 | 改写过的既有判据与授权 | 想改既有判据，或查某条是谁授权的 |
 | §18 | Orca 侧历史与边界 | 碰到 #235、#237、组级验收、`accept-attempt` 等旧议题 |
 | §19 | 方法论与人裁引用 | 写判据、做变异、写更正、派评审 |

@@ -39,7 +39,7 @@
 
 - **0.167.0**（2026-11-07，Orca 会话 `b5e3c5a8`，付费）：loop 的 plan、execute、verify 都 `completed`，各阶段 stderr 0 B。隔离 `CODEX_HOME`、`--output-schema`、`notify=[]`、`features.hooks=false` 和 MCP 关闭都起作用，`auth.json` 前后不变。0.167.0 会对人 config 里失效的 `features.rmcp_client` 发 `error` item（每个阶段 2 个），只当诊断看。single call 没在 0.167.0 下测过。
 - **0.176.1**：带着 `allow_login_shell=false` 付费真跑过 loop（2026-12-25 记，隔离目录，159,932 token）：准备命令必然失败而检查不需要它，任务照样落地。
-- **真 codex 付费的发现**（gpt-6-luna、0.160.0，Orca 会话 `a852f96a`）：P1 失败因人的 `config.toml` 触发 `error` item 且 MCP 被启动；P1b 失败因名单在真 `~/.codex` 下列；P1c／P1d 通过（input 10811／10109）。**一行提示的框架开销 10109–11590 input token**（profile 值归人）。全程 `~/.codex` 凭据 0 字节差。
+- **真 codex 付费的发现**（gpt-6-luna、0.160.0，Orca 会话 `a852f96a`）：P1 失败因人的 `config.toml` 触发 `error` item 且 MCP 被启动；P1b 失败因名单在真 `~/.codex` 下列；P1c／P1d 通过（input 10811／10109）。**一行提示的框架开销 10109–11590 input token**；2026-12-26 用 `group/all-deepseek`、0.176.1 走 `singleCall` 重测 3 次都是 5610。默认值 12000 两边都盖得住，不用改。全程 `~/.codex` 凭据 0 字节差。
 - **真 codex strict wire schema 验收已通过**（2026-10-24／26，gpt-6-luna，带 `debug.located`＋`flow`：provider 接受、三阶段 completed）。
 - **残余**：refresh token 经软链轮换未验（新 token 若 rename 进私有目录，下次被挪成 displaced 并重链旧文件 ⇒ 人 `codex login`）；keyring 存凭据 ⇒ fail closed；control worker 的 `ccloop-agent-catalog:` 日志无生产 sink；`notify=[]` 是否真挡住 notify 程序未量；点号 MCP 名拒；lstat 与建链之间同用户 TOCTOU；两条 7500 ms 冷复核判据余量约 0.7–1 s。
 
@@ -194,6 +194,15 @@
 
 ## §11 准备命令、必需检查与测试结果
 
+### 命令执行器（2026-12-26，spec `2026-12-26-one-command-runner-design.md`）
+
+- 三种命令都走 `src/controller/worktreeCommand.ts`；检查另有 `src/controller/checkRun.ts`（只看退出码、留两头输出）。要加第四种命令也走它，不要再写 `spawn`。
+- **命令组里有一个小看守**：控制者一直握着 fd 3 的管道，管道一断（控制者怎么死都算），看守就杀掉整组。没有它，shell 先结束、后台进程还在时，组没有组长，`reapRunProcesses` 会拒绝，之后每次续跑都卡住。
+- ⚠️ 看守用 `kill -9 -$$`，**不能写成 `kill -9 0`**：测试里不带 `detached` 直接起这段脚本时，`0` 指的是调用者的组，会把 vitest 和外层 shell 一起杀掉，而且没有任何输出（真发生过）。
+- shell 一退出就杀组，再最多等 2 秒读完管道；逃出组的进程（`setsid`）杀不到，只切断它握着的输出，并在证据里写明。
+- 输出缺了一段的红检查，flaky 判定当作「失败测试没读到」。
+- `onPhaseSettled` 的 `withoutAgent: true` 表示 verify 没叫 agent；停止证明靠它，不把 ccloop 自己的命令当成 agent 的登记。
+
 ### 准备命令
 
 - **准备与检查**（主题行 `feat(setup): setup only prepares, and the checks decide`；依据在 Orca 仓 `2026-12-24-checks-decide-design.md`）：准备命令全部跑，失败的告诉 agent，尝试继续；它们留下的、Git 看得见的改动会被还原（`ccloop/setup-tree`，Orca 也用它）；准备失败后必查命令红了，证据里写 `setup command failed: `（Orca 靠这个前缀识别，不要改）；只有工作树还原不了才以 `setup-failed` 结束。检查和准备一律 `sh -c`；codex 各阶段带 `allow_login_shell=false`。
@@ -213,8 +222,7 @@
 - 修前别忘：命令检查失败时 `safeToRetry` 默认 false，只在第 1 次 attempt 为 true（`runLoop.ts`）⇒ 不能当成「验证者判断不可重试」（Orca #235 的原裁定靠它）。
 - **#235 不改**（读码坐实）：verify 的 `safeToRetry:false` 是本仓自己写的——必需检查失败只在 lineage 第 1 次 attempt 给 `true`（`runRequiredChecks` 的 `checkFailureRetryable`，人 10-21 选 (b)），之后恒 `false`；所以测试者读成「verifier 说别重试」是误读。重复失败不进阶梯跳过条件仍是 Orca spec `2026-11-04-task-setup-and-check-retry-design.md` §4.7 的明文决定。
 - **V1-c flaky 判定与库导出**（会话 `69b03fab`，设计在 Orca 仓 `docs/superpowers/specs/2026-12-02-test-outcomes-across-runners-and-flaky-design.md`）：合同可选字段 `verification.intermittentChecks: "rerun-v1"`，缺省时字节不变。开启后，主仓 required check 红了就原样整条重跑 ≤2 次；通过当且仅当某次重跑 exit 0、失败测试都不归本 run 改动所有、且没碰测试支撑文件。归属从 git 读，**从不读 agent 报的 changedFiles**；run base 写在 `<runDir>/intermittent-check-base.json`。判为 flaky 不消耗 attempt；`verify.json` 只在有判定时带 `checkOutcomes`；额外仓、setup、saved-result 恢复路径不判定。`package.json` 的 `exports` 有 `./package.json`、`./test-outcomes`，2026-12-24 起还有 `./setup-tree`；Orca 从 `ccloop/test-outcomes` 读测试结果，没有本地副本。
-- **未做**：普通 required check 的取消（Orca #764）；旧实测只证 saved-result 中止后样例 PID 无活进程。#777 的评审拆半依赖本仓把输出截断报成 `codex-exit-error`＋固定 detail；omp 没有原因，故不拆。
-- 普通必需检查的取消与 saved-result 检查的取消是两回事，不要混（主题行 `docs(handoff): distinguish ordinary and saved-result check cancellation`）。
+- #777 的评审拆半依赖本仓把输出截断报成 `codex-exit-error`＋固定 detail；omp 没有原因，故不拆。
 
 ### 失败测试的身份（test-outcomes）
 
@@ -263,9 +271,9 @@
 - **多仓 run**（Orca spec `2026-10-24-multi-dir-projects-design.md` §11；计划 `docs/superpowers/plans/2026-10-24-multi-repo-ccloop.md`）：契约 `context.repoKey`／`additionalRepos`、envelope `work.additionalRepos`、collect `dirs[]{key,resultRepo,changedPaths,attemptSha}`，缺省时逐字节不变；人确认 P1–P7、M9（`extra-repo-head-moved` 保持人闸 `blocked_waiting_human`）；真跑验收当时只开放 codex。
 - `additionalRepos` 与 `setupCommands` 互斥，与只验证来源（§10）互斥。额外仓不做 flaky 判定（§11）。
 
-## §16 测试、已知红与负载
+## §16 测试与负载
 
-- **测试分档**：`npm test`＝改动部分（`scripts/test-affected.mjs`），`npm run test:full`＝全量（红时自动跑 `check-known-reds`）。
+- **测试分档**：`npm test`＝改动部分（`scripts/test-affected.mjs`），`npm run test:full`＝全量。红名单 `check-known-reds` 2026-12-26 退役（人批准），没有允许红的测试。
 - **测试时限**：默认 20 秒，按机器负载放大（`tests/setup/loadScaledTimeout.ts`），与 Orca 同一做法。2026-12-25 的门 exit 0：326 文件、3,242 过、2 跳（`storageFormat` 的配对用例，要另设环境变量）、负载 24–55。之前两次各有 1 条意外红，一条是判据只数调用次数，一条就是 §9「交接撞上准备命令刚启动」的竞态，都已修。
 - 更早的门（2026-12-03 到 12-09）在负载 44–199 下总有时序和进程类的红，单跑都绿。那时「低负载全绿的门」一直没见到；2026-12-25 那次 326 文件全跑 exit 0，但负载 24–55，仍不是空闲机器。
 - `test(setup): a test file that leaves a live process under its roots fails and the process is killed (Orca #644 R9-1)`：从 Orca 移植的泄露守卫；`taskResultFixture` 的根用 `trackTestRoot` 登记。
@@ -274,9 +282,8 @@
 - 新建 worktree 若不先 `npm run build`，claude 组会因 `scripts/claude-phase-runner.mjs` 找不到 `dist/src/runtime/taskResult.js` 而假红（`claude-exit-error`），与判据无关。
 - `test(control): a worker held in a phase that ignores its abort exits after the grace when its source goes away (Orca #644 R9-1)`：强退路径的判据（删掉强退 → 红）。
 - `npm test -- --rerun-failed` 在本仓不存在（vitest 拒绝该选项），手动逐文件重跑。`savedResultRecovery.native.test.ts` 对负载敏感：同一套 `node_modules` 的 A/B 克隆里，未改动的 main 在 load 78 时红 7 条，低负载下两边都 28/28（症状：worker 7.5 s 内未封存退出 → 收尾 `ENOTEMPTY`）。
-- **负载下全套当门不可靠**（2026-10-21 起多轮观测）：`savedResultRecovery.native`（`ENOTEMPTY`）、`runCodexPhase`「timeout vs output-limit」、`ompPhase`（「stopped phase's completed-message tokens」「reaps a TERM-ignoring grandchild」）、`phasesCompleted`、`updates.test.ts` 超时在未改动的 main 上同样会红——红了先和未改动 main 交错对比。名单外 n＝1 形状（未豁免）：`runSetupCommands`「a command over its time limit is killed」、`codexWatchdog`「double-space start identities」、`abortedUsage`「expected null to be a CodexPhaseAborted」、`multiRepoPathPolicy`「reports an extra-repository-only miss after a blocked run is persisted and collected again」（`control-path-invalid`，2026-11-07 在未改动副本上单跑同样红）。`ompPhase` 那条是否进 `check-known-reds` 未定（归人）。
-- **known-reds 名单**：只加了 `codexAdapter`「outer watchdog kills…」；`verifySavedResult`「r1 command interruption…」已查清并修掉（EPERM，见 §12）。**n＝1 断言形状候选**（未豁免，下次红先对照）：`phaseTimeoutUsage` codex「plan, execute and verify time out…」得 `codex-io-error`；`skillsController`「preserves plan skill cleanup failure across handoff-abort」`fixture marker missing`；`runCodexPhase`「kills a TERM-ignoring process…」`expected 'io-error' to be 'aborted'`（这两条 `io-error` 疑似就是 §12 的 EPERM，机制已修，没有回头复核）；`runLoop.integration`「persists phase usage evidence…」。负载 flake 明细在 Orca `docs/handoff/known-load-flakes.md` 的 ccloop 段。 完整名单以 `scripts/check-known-reds.mjs` 为准。
-- 挂账：`stalledCauseAndFloor`、`updates.test.ts` 等在负载下名单外红（单跑绿），是否进 `check-known-reds` 归人。
+- **负载下全套当门不可靠**（2026-10-21 起多轮观测）：`savedResultRecovery.native`（`ENOTEMPTY`）、`runCodexPhase`「timeout vs output-limit」、`ompPhase`（「stopped phase's completed-message tokens」「reaps a TERM-ignoring grandchild」）、`phasesCompleted`、`updates.test.ts` 超时在未改动的 main 上同样会红——红了先和未改动 main 交错对比。名单外 n＝1 形状（未豁免）：`runSetupCommands`「a command over its time limit is killed」、`codexWatchdog`「double-space start identities」、`abortedUsage`「expected null to be a CodexPhaseAborted」、`multiRepoPathPolicy`「reports an extra-repository-only miss after a blocked run is persisted and collected again」（`control-path-invalid`，2026-11-07 在未改动副本上单跑同样红）。
+- **只红过一次、原因没查清的**（下次红先对照）：`phaseTimeoutUsage` codex「plan, execute and verify time out…」得 `codex-io-error`；`skillsController`「preserves plan skill cleanup failure across handoff-abort」`fixture marker missing`；`runCodexPhase`「kills a TERM-ignoring process…」`expected 'io-error' to be 'aborted'`（两条 `io-error` 疑似就是 §12 的 EPERM，机制已修，没有回头复核）——同一条另有 50 ms 宽限期太短的问题，2026-12-26 已放宽。`runLoop.integration`「persists phase usage evidence…」已查清（夹具只给每次尝试 1 秒，却真起三个进程）并放宽。`verifySavedResult`「r1 command interruption…」已查清并修掉（EPERM，见 §12）。负载 flake 明细在 Orca `docs/handoff/known-load-flakes.md` 的 ccloop 段。
 - `ompVerificationOnlyRecovery`「rejects a fake published parent or tree…」2026-12-11 在合后的门里 30 s 超时一次；main 与父树各单跑通过（重跑，不是门）。
 - **夹具**：`tests/setup/relocateCatalogCache.ts` 给每个测试文件一个空 `CODEX_HOME`（否则判据读到人的真 `~/.codex/config.toml`）；`tests/fixtures/fake-omp.mjs` 是可复用的 OMP 夹具。
 - **Linux**：整套历史上红 5 条；之后只在临时 VM 跑过 `/usr/bin/flock` 两进程串行；整套未在 Linux 再跑。
