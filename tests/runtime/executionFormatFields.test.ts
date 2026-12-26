@@ -160,12 +160,11 @@ describe("omp execute: the decode failure names the refused field (#274; the omp
 });
 
 describe("executionFormatFields (#274)", () => {
-  it("judges a partial answer against the partial shape and names a wrong literal's expected and received", () => {
-    const got = executionFormatFields(JSON.stringify({ ...fields, completionStatus: "partial", failureType: "nope", failureMessage: "m" }));
-    expect(got[0]).toMatchObject({ path: "failureType" });
-    const literal = executionFormatFields(JSON.stringify({ ...fields, completionStatus: "done", failureType: "error", failureMessage: "m" }));
-    expect(literal[0]).toMatchObject({ path: "completionStatus", expected: '"partial"', received: '"done"' });
-    expect(executionFormatFieldDetail(literal)).toBe('completionStatus: expected "partial", received "done"');
+  // Rewritten 2026-12-26 with the person's approval (Orca tester issue 821): only the two required fields are judged.
+  it("names a missing required field of a partial answer, and no slip in its partial fields", () => {
+    const { stdoutStderrLog: _left, ...without } = fields;
+    expect(executionFormatFieldDetail(executionFormatFields(JSON.stringify({ ...without, completionStatus: "partial" })))).toBe("stdoutStderrLog: expected string, received undefined");
+    expect(executionFormatFields(JSON.stringify({ ...fields, completionStatus: "partial", failureType: "nope" }))).toEqual([]);
   });
   it("an accepted answer and a non-JSON final have no fields", () => {
     expect(executionFormatFields(JSON.stringify({ result: fields }))).toEqual([]);

@@ -1,3 +1,4 @@
+import { foldAgentCommits } from "./worktreeTree.js";
 import { execFile } from "node:child_process";
 import { access, lstat, mkdir, readFile, rmdir } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
@@ -141,6 +142,7 @@ export async function publishAttemptCommit(worktreePath: string): Promise<Attemp
     throw new Error("codex-skills-cleanup-failed:pending");
   } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   const ref = attemptRefName(worktreePath);
+  await foldAgentCommits(worktreePath);
 
   const { stdout: baseOut } = await execFileAsync("git", ["rev-parse", "HEAD"], { cwd: worktreePath });
   const base = baseOut.trim();

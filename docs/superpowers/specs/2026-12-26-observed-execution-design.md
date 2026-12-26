@@ -34,8 +34,9 @@ text. Blank, null (codex's strict schema requires every field) or absent reports
 
 - Prompts (shared executor prompt with its handoff and multi-repo lines, omp system prompt), the claude runner's JSON schema
   and codex's wire schema ask for this shape only.
-- The live decoder also takes an answer in the earlier shape: `changedFiles` and `diffPatch` are dropped, a well-formed
-  partial triple stays a partial. An answer with both `unfinished` and the triple is refused, as any unknown mixture is.
+- The live decoder checks the two required fields and refuses unknown keys; nothing else in the answer can cost the finished
+  work. `changedFiles` and `diffPatch` are dropped. A partial outcome in the earlier shape stays one. A list of strings in
+  `unfinished` is its lines, "none" and the like are blank, and any other type reports nothing.
 - The claude runner's `partialExecutionRuleBroken` goes: its schema can no longer express the contradiction.
 
 **Saved results are replayed by the decoder that captured them.** `strict-execution-v1` and codex's earlier wire schema stay,
@@ -80,6 +81,12 @@ Applied at one place in runLoop, right after execute returned and before anythin
   the stored ones and those observed.
 - **After verify, before the decision, the paths are observed and judged again.** A check or the verifier may have written a
   file, and the commit takes it. Extra worktrees already worked this way.
+  Only an approved attempt is judged again: a rejected one lands nothing, and coverage output left by its checks must not
+  take its retry away. The stored execution is what execute left; the commit holds what verify left as well.
+- **Commits an agent made are folded into its change.** The attempt's start is kept in the worktree's private ref
+  `refs/worktree/ccloop-start`; after execute, before a publish and before a dead worker's worktree is recorded, HEAD goes
+  back to it. Otherwise a denylisted file committed and deleted again stays in the published history, and one committed
+  before a pause is never judged after the resume. Extra worktrees keep their human gate for a moved HEAD.
 - `judgeAttemptPaths` takes observations only. `withObservedMisses` no longer reads the worktree again.
 
 A nested repository appears as its gitlink path. One without a commit makes `git add -A` fail, here as in the publish: gated.
@@ -104,7 +111,7 @@ A nested repository appears as its gitlink path. One without a commit makes `git
   or null is complete.
 - I4 What an answer in the earlier shape reports does not change the paths judged or stored. A `strict-execution-v1` archive
   replays to the same status and hash as before, refused ones included.
-- I5 A commit made by the agent is part of the observed change.
+- I5 A commit made by the agent is part of the observed change; the published commit's parent is the attempt's start.
 - I6 A patch over the limit is cut and says so; `changedFiles` stays complete.
 - I7 The bytes of the attempt's index are the same before and after the observation.
 - I8 An edit of the same size made in the second of the checkout is observed.
@@ -127,3 +134,10 @@ schema a new codex call is given.
 - An attempt's patch now always reaches the verifier; the 32 KiB cap bounds its prompt.
 - Orca needs a repin; its reader is unchanged, since `execution.json` and `diff.patch` keep their shape. Rollback is the
   previous pin; a result captured as `execute-answer-v2` is then refused by name and the attempt is run again.
+
+## 6. Second review (2026-12-26, independent, of the code)
+
+Taken: agent commits (two ways past the path policy), tokens lost when a handoff deadline met an unreadable worktree, the
+empty patch of a recovered result, the lost retry, and the answer's strictness: only `commandOutputs` and `stdoutStderrLog` are
+checked, since a slip in the rest must not cost finished work. Not taken: publishing the judged tree itself instead of staging again; what
+it would close is a process still writing after verify, and Orca judges the landed commit once more.

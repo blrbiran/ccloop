@@ -254,7 +254,6 @@ skills and sessions off; plan and verify may only read / grep / glob, while exec
 if OMP tends to finish the whole task, it must stop after this phase's JSON answer: extra continuation, a disabled tool
 or a model switch in the event stream is refused. plan and verify are refused if they move HEAD or a git-visible file;
 execute is refused if it commits on its own or moves HEAD. ccloop uses Git's observed changes to apply path policy.
-If the reported file list differs, ccloop records the discrepancy in `changed-files-difference.json`.
 
 OMP usage is the sum of input, output, cacheRead and cacheWrite of every complete assistant message; an interrupted call
 with only partial messages leaves usage unknown, and the lower bound is not reported as a known total. A zero-cost

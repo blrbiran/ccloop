@@ -37,7 +37,7 @@ function forbiddenPhaseTool(error: unknown): string | null {
  * the attempt's work survives only as the commit cleanup publishes under refs/ccloop/.../attempts/<n>. This file in the
  * run directory names those refs, the commit they will build on and what the normalizer refused, so the work can be found
  * without reading call directories. Diagnosis only: no capsule, no recovery, nothing in collect; a failed write changes
- * nothing (as changed-files-difference.json).
+ * nothing.
  */
 async function writeExecuteFormatFailure(context: AttemptContext, evidenceDir: string, normalization: unknown): Promise<void> {
   let attemptRefs: string[] = [];

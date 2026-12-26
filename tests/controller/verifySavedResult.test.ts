@@ -17,6 +17,9 @@ it("restores the archived candidate, checks and verifies once without planning/e
   expect(state.status,state.stopReason??"").toBe("succeeded");expect(await readFile(marker,"utf8")).toBe("check\n");expect(verifications).toBe(1);expect(observed.map(e=>e.phase)).toEqual(["verify"]);
   expect(state.attemptsUsed).toBe(1);expect(state.budgetSnapshot.tokenBudgetRemaining).toBe(993);
   expect(f.log("run/loop-state.json").status).toBe("failed");
+  // The verifier and the record get what git shows even when the saved answer holds no patch (spec 2026-12-26-observed-execution §6).
+  const execution=JSON.parse(await readFile(join(f.runDir,"attempts","1","execution.json"),"utf8"));
+  expect(execution.changedFiles).toEqual(["answer.txt"]);expect(execution.diffPatch).toContain("+saved candidate");
  }finally{await rm(f.root,{recursive:true,force:true});}
 },30000);
 it.each(["command","verifier","special-mode"])("refuses candidate modification by %s without landing or retry",async kind=>{

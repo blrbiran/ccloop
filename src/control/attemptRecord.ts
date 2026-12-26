@@ -1,4 +1,4 @@
-import { copyIndex } from "../workspace/worktreeTree.js";
+import { copyIndex, foldAgentCommits } from "../workspace/worktreeTree.js";
 import { execFile } from "node:child_process";
 import { chmod, lstat, readFile, readdir, rm } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve } from "node:path";
@@ -89,8 +89,10 @@ async function recordWorktree(repo: string, worktree: string, runDir: string, re
   if (await revParseOptional(repo, refs.at(-1)!) === head) {
     return { sha: head, base: await git(repo, ["rev-parse", `${head}^`]), tree: await git(repo, ["rev-parse", `${head}^{tree}`]), head, capture: "published" };
   }
+  // A worker that died while the agent ran left the agent's commits on HEAD.
+  await foldAgentCommits(worktree);
   const recorded = await recordLiveWorktree(worktree, runDir, refs, messageRef);
-  return { ...recorded, head, capture: "live" };
+  return { ...recorded, head: recorded.base, capture: "live" };
 }
 
 async function writeRecord(sourceDir: string, runDir: string, record: AttemptRecordV1): Promise<AttemptRecordV1> {

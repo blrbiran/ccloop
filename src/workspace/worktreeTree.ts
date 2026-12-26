@@ -55,6 +55,27 @@ export function treeOf(root: string, indexPath: string): Promise<string> {
   });
 }
 
+// Kept in the worktree's own git directory: no other worktree sees it, and it goes when the worktree goes.
+const START_REF = "refs/worktree/ccloop-start";
+
+/** Remembers the commit an attempt starts from; returns it. */
+export async function markStart(root: string): Promise<string> {
+  const head = (await git(root, ["rev-parse", "HEAD"])).trim();
+  await git(root, ["update-ref", START_REF, head]);
+  return head;
+}
+
+/**
+ * Commits an agent made become part of its uncommitted change: HEAD goes back to the attempt's start, detached, with the
+ * index and the files as they are. So what is judged against the start is all that a commit on HEAD can publish, and a run
+ * resumed from this worktree still starts where the attempt did. A branch the agent made is not moved.
+ */
+export async function foldAgentCommits(root: string): Promise<void> {
+  const start = (await git(root, ["for-each-ref", "--format=%(objectname)", START_REF])).trim();
+  if (start === "" || start === (await git(root, ["rev-parse", "HEAD"])).trim()) return;
+  await git(root, ["update-ref", "--no-deref", "HEAD", start]);
+}
+
 export interface Change { status: string; mode: string; path: string }
 /** The paths that differ from `from` to `to`; `mode` is the one in `to`. */
 export async function changesBetween(root: string, from: string, to: string): Promise<Change[]> {

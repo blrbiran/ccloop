@@ -99,10 +99,11 @@ describe("the execute decode's failure detail (decodeOmpPhase)", () => {
     expect(error.formatNormalization).toMatchObject({ reason: "execution-format-invalid", issues: [] });
   });
 
-  it("a partial answer is judged against the partial shape, not the complete one", () => {
-    const error = failureOf(JSON.stringify({ ...fields, completionStatus: "partial", failureType: "error" }));
-    expect(error.formatDetail).toBe("execution-format-invalid: failureMessage: Required");
-    expect(executionFormatIssues(JSON.stringify({ result: { ...fields, completionStatus: "partial", failureType: "error" } }))).toEqual([{ path: "failureMessage", message: "Required" }]);
+  // Rewritten 2026-12-26 with the person's approval (Orca tester issue 821): omp has no output schema, and an answer whose
+  // partial fields are incomplete is still an answer.
+  it("a partial answer without its message is accepted as partial", () => {
+    expect(decodeOmpPhase("execute", answerEvents(JSON.stringify({ ...fields, completionStatus: "partial", failureType: "error" })), "gateway/model-a"))
+      .toMatchObject({ completionStatus: "partial", failureMessage: "the answer does not say what is left" });
   });
 
   it("an accepted answer has no issues", () => {

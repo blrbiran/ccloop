@@ -29,7 +29,7 @@ import {
   writeOwnerTransferArtifacts,
 } from "../persistence/fileStore.js";
 import { allowlistMisses, evaluatePathPolicy } from "../policy/pathPolicy.js";
-import { observeWorktree, readPatch } from "../workspace/worktreeTree.js";
+import { foldAgentCommits, markStart, observeWorktree, readPatch } from "../workspace/worktreeTree.js";
 import { evaluateRunBoundary, evaluateStopDecision } from "../stop/stopController.js";
 import { retryFailedSessionDeletions } from "../runtime/codex/liveUsage.js";
 import { isTerminalRunStatus, transitionRunState } from "../state/stateMachine.js";
@@ -2063,7 +2063,7 @@ export async function runLoopFromState(
     let verifierEntered = false;
 
     try {
-      const startHead = (await execFileAsync("/usr/bin/git", ["rev-parse", "HEAD"], {cwd:worktreePath})).stdout.trim();
+      const startHead = await markStart(worktreePath);
       attemptStartHead = startHead;
       if ((formatCapture||ompCapture||options?.exhaustedCompletionCapture) && options?.taskResultInput?.work.kind === "loop" && options.firstWorkspaceInput) {
         resolvedSourceBase = await resolveCheckpointOriginalBase(options.taskResultInput.work.base, worktreePath, startHead);
@@ -2272,17 +2272,19 @@ export async function runLoopFromState(
       );
       const executeStopTokens = budgetStopTokens(executeOutcome);
       const executeCeiling = executeOutcome.timedOut ? executeOutcome.budgetStop?.liveCeiling : undefined;
-      // Spec 2026-12-26-observed-execution-design.md §2.2: from here on, what the attempt changed is what git shows.
+      // Spec 2026-12-26-observed-execution-design.md §2.2: from here on, what the attempt changed is what git shows. A
+      // worktree git cannot read fails the observation below, which says so.
+      await foldAgentCommits(worktreePath).catch(() => undefined);
       const answered = executeOutcome.result ?? null;
-      const observedExecution = answered === null || recovery ? continuation?.execution ?? null
-        : await withObservedChanges(answered, continuation?.nextPhase === "verify", worktreePath, startHead, contract.safetyPolicy.denylistPaths);
+      const observedExecution = answered === null ? continuation?.execution ?? null
+        : await withObservedChanges(answered, continuation?.nextPhase === "verify", worktreePath, recovery?.originalBase ?? startHead, contract.safetyPolicy.denylistPaths);
 
       if (executeOutcome.timedOut && isToolRuleViolation(executeOutcome.abortedError)) throw executeOutcome.abortedError;
 
       if (handoffAborted()) {
         execution = observedExecution;
         await captureResult(attempt, worktreePath, execution);
-        if (continuation?.nextPhase !== "verify") await settlePhase("execute", attempt, executeOutcome.elapsedMs, execution);
+        if (continuation?.nextPhase !== "verify") await settlePhase("execute", attempt, executeOutcome.elapsedMs, answered);
         await guardedWriteArtifacts(() => writeCompletedAttemptArtifacts(runDir, attempt, plan, execution));
         return await persistHandoffBoundary("handoff_interrupted", `handoff deadline interrupted execute in attempt ${attempt}`);
       }
@@ -2603,9 +2605,11 @@ export async function runLoopFromState(
       }
 
       // The commit takes what verify left too, so the paths are observed and judged again right before the decision (multi-repo
-      // review M3; every worktree since spec 2026-12-26-observed-execution-design.md §2.2). A saved result was just checked.
-      const beforePublish = recovery ? null : await observeWorktree(worktreePath, startHead);
-      const finalPolicy = recovery ? pathPolicy : beforePublish === null ? UNOBSERVABLE
+      // review M3; every worktree since spec 2026-12-26-observed-execution-design.md §2.2). A saved result was just checked, and a
+      // rejected attempt lands nothing: what a check left behind does not take its retry away.
+      const judgeAgain = !recovery && verification.approved;
+      const beforePublish = judgeAgain ? await observeWorktree(worktreePath, startHead) : null;
+      const finalPolicy = !judgeAgain ? pathPolicy : beforePublish === null ? UNOBSERVABLE
         : await judgeAttemptPaths(contract, worktreePath, joined(completedExecution.changedFiles, beforePublish.changedPaths));
       const humanGateHit =
         finalPolicy.humanGateHit ||

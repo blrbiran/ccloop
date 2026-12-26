@@ -18,18 +18,24 @@ const record = (x:unknown):x is Record<string,unknown> => x !== null && typeof x
 const unwrap = (value:unknown):unknown => record(value) && Object.keys(value).length===1 && Object.hasOwn(value,"result") ? value.result : value;
 const ARCHIVED_KEYS=["result","changedFiles","diffPatch","commandOutputs","stdoutStderrLog","completionStatus","failureType","failureMessage"];
 const report=z.unknown().optional();
+// Only the two fields every answer has are checked. The rest is information: a slip in it does not cost the finished work.
 // changedFiles and diffPatch are what the earlier answer reported; git says them now, so whatever is there is dropped.
-const answerFields={commandOutputs:z.array(z.string()),stdoutStderrLog:z.string(),taskResult:report,decisions:report,debug:report,flow:report,changedFiles:report,diffPatch:report};
-const answerSchema=z.union([
-  z.object({...answerFields,unfinished:z.string().nullish()}).strict(),
-  z.object({...answerFields,completionStatus:z.literal("partial"),failureType:z.enum(["timeout","error"]),failureMessage:z.string()}).strict(),
-]);
+const answerSchema=z.object({commandOutputs:z.array(z.string()),stdoutStderrLog:z.string(),taskResult:report,decisions:report,debug:report,flow:report,
+  unfinished:report,changedFiles:report,diffPatch:report,completionStatus:report,failureType:report,failureMessage:report}).strict();
 const UNFINISHED_LIMIT=4000;
+const NOTHING_LEFT=/^(?:none|nothing|no|n\/a)?\.?$/i;
+/** What the answer says is left undone: `unfinished`, or the partial outcome an agent was asked for before 2026-12-26. */
+function leftUndone(value:Record<string,unknown>):string {
+  const given=value.completionStatus==="partial"?value.unfinished??value.failureMessage??"the answer does not say what is left":value.unfinished;
+  const text=(Array.isArray(given)?given.filter((line)=>typeof line==="string").join("\n"):typeof given==="string"?given:"").trim();
+  return NOTHING_LEFT.test(text)?"":text.slice(0,UNFINISHED_LIMIT);
+}
 function readAnswer(value:unknown):ExecuteAnswer {
-  const {changedFiles:_reported,diffPatch:_copied,unfinished,...answer}=answerSchema.parse(value) as ExecuteAnswer&{changedFiles?:unknown;diffPatch?:unknown;unfinished?:string|null};
-  if(answer.taskResult===null)delete answer.taskResult;
-  const left=unfinished?.trim();
-  return left?{...answer,completionStatus:"partial",failureType:"error",failureMessage:left.slice(0,UNFINISHED_LIMIT)}:answer;
+  const parsed=answerSchema.parse(value) as Record<string,unknown>;
+  const {commandOutputs,stdoutStderrLog,taskResult,decisions,debug,flow}=parsed;
+  const reported=Object.fromEntries(Object.entries({taskResult:taskResult??undefined,decisions,debug,flow}).filter(([,entry])=>entry!==undefined));
+  const left=leftUndone(parsed);
+  return {commandOutputs,stdoutStderrLog,...reported,...(left===""?{}:{completionStatus:"partial",failureType:parsed.failureType==="timeout"?"timeout":"error",failureMessage:left})} as ExecuteAnswer;
 }
 type Decoder={schema:{safeParse:(value:unknown)=>{success:boolean}};keys:readonly string[];read:(value:unknown)=>ExecuteAnswer};
 const DECODERS:Record<ExecutionDecoder,Decoder>={
@@ -76,28 +82,25 @@ export function executeAnswerForm(final:string|null, diagnostic:{candidates:numb
 
 /**
  * What the strict execute shape refused in a final that is one JSON object, for diagnosis only -- the normalizer alone
- * decides acceptance. The issues are those of the shape the answer aimed at (partial when it names completionStatus),
- * parsed alone: zod's union would report whichever branch failed only on unrecognized keys (Orca tester issues 125/158).
+ * decides acceptance (Orca tester issues 125/158).
  */
 export function executionShapeIssues(final:string):ZodIssue[] {
   let value:unknown;
   try { value=JSON.parse(final); } catch { return []; }
   value=unwrap(value);
-  if (answerSchema.safeParse(value).success) return [];
-  const parsed=answerSchema.options[record(value)&&Object.hasOwn(value,"completionStatus")?1:0].safeParse(value);
+  const parsed=answerSchema.safeParse(value);
   return parsed.success?[]:parsed.error.issues;
 }
 
 /**
  * Orca tester issue #274: the field the strict execute shape refused, with what it expected and what it received when zod
- * says so (a wrong type, a missing field, a wrong literal). At most 8, for the call's execution-format-issues.json.
+ * says so (a wrong type, a missing field). At most 8, for the call's execution-format-issues.json.
  */
 export type ExecutionFormatField = { path:string; expected?:string; received?:string; message:string };
 export function executionFormatFields(final:string):ExecutionFormatField[] {
   return executionShapeIssues(final).slice(0,8).map((issue)=>{
     const path=issue.path.join("."), message=causeDetail(issue.message);
     if (issue.code==="invalid_type") return {path,expected:issue.expected,received:issue.received,message};
-    if (issue.code==="invalid_literal") return {path,expected:causeDetail(JSON.stringify(issue.expected)??String(issue.expected)),received:causeDetail(JSON.stringify(issue.received)??String(issue.received)),message};
     return {path,message};
   });
 }

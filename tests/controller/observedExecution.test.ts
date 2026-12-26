@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { runLoop } from "../../src/controller/runLoop.js";
 import type { LoopContract } from "../../src/contract/schema.js";
 import type { AttemptContext, ExecuteAnswer, ExecutionResult, RuntimeAdapter, VerificationResult } from "../../src/runtime/types.js";
-import { observeWorktree, PATCH_LIMIT_BYTES, readPatch } from "../../src/workspace/worktreeTree.js";
+import { foldAgentCommits, markStart, observeWorktree, PATCH_LIMIT_BYTES, readPatch } from "../../src/workspace/worktreeTree.js";
 import { createContract, createRepo } from "./optionalFixture.js";
 import { git, multiRepoWorld } from "./multiRepoFixture.js";
 
@@ -16,7 +16,7 @@ const approved: VerificationResult = { approved: true, rejectCategory: "", prima
 const answer = (extra: object = {}) => ({ commandOutputs: [], stdoutStderrLog: "", ...extra }) as ExecuteAnswer;
 const partial = (failureMessage: string) => answer({ completionStatus: "partial", failureType: "error", failureMessage });
 const put = async (root: string, path: string, text = "x\n") => { await mkdir(dirname(join(root, path)), { recursive: true }); await writeFile(join(root, path), text); };
-type Phases = { execute: (context: AttemptContext) => Promise<ExecuteAnswer>; verify?: (context: AttemptContext) => Promise<void> };
+type Phases = { execute: (context: AttemptContext) => Promise<ExecuteAnswer>; verify?: (context: AttemptContext) => Promise<Partial<VerificationResult> | void> };
 
 async function run(phases: Phases, change: (contract: LoopContract) => void = () => {}, given?: LoopContract) {
   const contract = given ?? createContract(await createRepo(), ["true"]);
@@ -27,7 +27,7 @@ async function run(phases: Phases, change: (contract: LoopContract) => void = ()
   const adapter: RuntimeAdapter = {
     plan: async () => ({ summary: "s", primaryTargetPaths: [] }),
     execute: phases.execute,
-    verify: async (context) => { seen.verified = structuredClone(context.execution!); await phases.verify?.(context); return { ...approved, tokenUsage: 3 }; },
+    verify: async (context) => { seen.verified = structuredClone(context.execution!); return { ...approved, tokenUsage: 3, ...await phases.verify?.(context) }; },
   };
   const state = await runLoop(contract, runDir, adapter);
   const stored = async (name: string) => readFile(join(runDir, "attempts", "1", name), "utf8").catch(() => null);
@@ -47,6 +47,16 @@ describe("I1: a denylisted path is gated without being reported, and its content
     const got = await run({ execute: async (c) => { await put(c.worktreePath, "src/index.ts"); return answer(); }, verify: async (c) => put(c.worktreePath, ".env") });
     expect(got.state).toMatchObject({ status: "blocked_waiting_human", stopReason: "denylist match: .env" });
   });
+});
+
+it("what a check leaves behind does not take a rejected attempt's retry away, and gates an approved one", async () => {
+  let attempts = 0;
+  const got = await run({ execute: async (c) => { await put(c.worktreePath, "src/index.ts"); return answer(); }, verify: async (c) => {
+    await put(c.worktreePath, "coverage/lcov.info");
+    return ++attempts === 1 ? { approved: false, rejectCategory: "tests", safeToRetry: true } : {};
+  } });
+  expect(attempts).toBe(2);
+  expect(got.state).toMatchObject({ status: "blocked_waiting_human", stopReason: "allowlist miss: coverage/lcov.info" });
 });
 
 describe("I3: unfinished work", () => {
@@ -77,11 +87,34 @@ it("I4: a list and a patch in the answer change nothing that is judged, stored o
   expect(got.patch).not.toContain("claimed");
 });
 
+const agentCommits = async (root: string) => { await git(root, "add", "-A"); await git(root, "-c", "user.name=a", "-c", "user.email=a@invalid", "commit", "-m", "agent"); };
+it("I5: what the agent committed and then deleted is in no published history", async () => {
+  const contract = createContract(await createRepo(), ["true"]);
+  const got = await run({ execute: async (c) => {
+    await git(c.worktreePath, "checkout", "-b", "agents-own");
+    await put(c.worktreePath, ".env", "TOKEN=abc\n"); await agentCommits(c.worktreePath);
+    await rm(join(c.worktreePath, ".env")); await put(c.worktreePath, "src/index.ts"); await agentCommits(c.worktreePath);
+    return answer();
+  } }, undefined, contract);
+  expect(got.state.status).toBe("succeeded");
+  const ref = (await git(contract.context.repoPath, "for-each-ref", "--format=%(refname)", "refs/ccloop")).trim();
+  expect((await git(contract.context.repoPath, "log", "--format=", "--name-only", ref)).trim().split("\n").sort()).toEqual(["src/index.ts", "src/index.ts"]);
+  expect((await git(contract.context.repoPath, "rev-parse", `${ref}^`)).trim()).toBe((await git(contract.context.repoPath, "rev-parse", "HEAD")).trim());
+});
+it("I5: a worktree whose worker died after the agent committed is recorded on the commit the attempt started from", async () => {
+  const repo = await createRepo(), runDir = await mkdtemp(join(tmpdir(), "ccloop-fold-")), tree = join(runDir, "worktrees", "attempt-1");
+  await git(repo, "worktree", "add", "--detach", tree);
+  const start = await markStart(tree);
+  await put(tree, ".env"); await agentCommits(tree);
+  await foldAgentCommits(tree);
+  expect((await git(tree, "rev-parse", "HEAD")).trim()).toBe(start);
+  expect((await git(tree, "status", "--porcelain")).trim()).toBe("A  .env");
+  expect(await git(repo, "for-each-ref", "refs/worktree")).toBe("");
+});
 it("I5: a commit the agent made is part of the observed change", async () => {
   const got = await run({ execute: async (c) => {
     await put(c.worktreePath, "docs/committed.md");
-    await git(c.worktreePath, "add", "-A");
-    await git(c.worktreePath, "-c", "user.name=a", "-c", "user.email=a@invalid", "commit", "-m", "agent");
+    await agentCommits(c.worktreePath);
     await put(c.worktreePath, "src/index.ts");
     return answer();
   } });
@@ -102,6 +135,12 @@ describe("I6-I8 and the observation itself", () => {
     expect(Buffer.byteLength(patch)).toBeLessThan(PATCH_LIMIT_BYTES + 200);
     expect(patch.split("\n").at(-2)).toBe(`[ccloop: the patch is longer than ${PATCH_LIMIT_BYTES} bytes and is cut here; changedFiles is complete]`);
     expect(patch.split("\n").at(-3)).toBe(`+${"y".repeat(99)}`);
+  });
+
+  it("lists a rename as both paths and a name with a quote as it is", async () => {
+    const { repo, head } = await world();
+    await git(repo, "mv", "src/index.ts", "src/moved.ts"); await put(repo, 'a "q".txt');
+    expect((await observeWorktree(repo, head))!.changedPaths).toEqual(['a "q".txt', "src/index.ts", "src/moved.ts"]);
   });
 
   it("leaves the index as it was, and ignored files out", async () => {
@@ -132,4 +171,18 @@ it("I9: a worktree git cannot read waits for a person, with the call's tokens bo
   expect(got.state.budgetSnapshot.tokenBudgetRemaining).toBe(960);
   expect(got.seen.verified).toBeUndefined();
   expect(got.execution).toBeNull();
+});
+
+it("I9: the same when the handoff deadline stopped the call: the boundary, with the tokens booked", async () => {
+  const contract = createContract(await createRepo(), ["true"], 1000);
+  const runDir = await mkdtemp(join(tmpdir(), "ccloop-observed-")), stop = new AbortController();
+  const state = await runLoop(contract, runDir, {
+    plan: async () => ({ summary: "s", primaryTargetPaths: [] }),
+    execute: async (c) => { await rm(join(c.worktreePath, ".git")); stop.abort(); return answer({ tokenUsage: 40 }); },
+    verify: async () => { throw new Error("verify should not run"); },
+  }, { phaseSignal: stop.signal });
+  expect(state.status).toBe("executing");
+  expect(await readFile(join(runDir, "events.jsonl"), "utf8")).toContain("handoff_interrupted");
+  expect(await readFile(join(runDir, "attempts", "1", "execution.json"), "utf8").catch(() => null)).toBeNull();
+  expect(state.budgetSnapshot.tokenBudgetRemaining).toBe(960);
 });

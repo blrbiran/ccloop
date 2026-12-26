@@ -128,7 +128,7 @@ cat "$RUN_DIR/attempts/1/diff.patch"
 git -C repo show --format= refs/ccloop/run-1/attempts/1
 ```
 
-A successful run exits `0`, writes `"status": "succeeded"` in `loop-state.json`, and records `"approved": true` and the `greeting.txt matches exactly` check output in `verify.json`. `diff.patch` holds the adapter's reported patch. Use the Git commit to confirm the actual change from `Hello, world!` to `Hello, ccloop!`.
+A successful run exits `0`, writes `"status": "succeeded"` in `loop-state.json`, and records `"approved": true` and the `greeting.txt matches exactly` check output in `verify.json`. `diff.patch` holds the change that git shows in the worktree, cut at 32 KiB; the Git commit is the whole change, from `Hello, world!` to `Hello, ccloop!`.
 
 ## What happens on disk
 

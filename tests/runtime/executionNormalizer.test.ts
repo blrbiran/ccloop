@@ -35,7 +35,14 @@ describe("strict execution normalization",()=>{
   it("reads unfinished as a partial outcome naming what is left, bounded, and an empty one as nothing left",()=>{
     expect(normalizeExecutionFinal(JSON.stringify({...complete,unfinished:" the docs "}))).toMatchObject({execution:{...complete,completionStatus:"partial",failureType:"error",failureMessage:"the docs"}});
     expect((normalizeExecutionFinal(JSON.stringify({...complete,unfinished:"x".repeat(5000)})) as {execution:{failureMessage:string}}).execution.failureMessage).toHaveLength(4000);
-    for(const none of ["","  ",null]) expect((normalizeExecutionFinal(JSON.stringify({...complete,unfinished:none})) as {execution:object}).execution).toEqual(complete);
+    for(const none of ["","  ",null,false,"none","None.","N/A",[]]) expect((normalizeExecutionFinal(JSON.stringify({...complete,unfinished:none})) as {execution:object}).execution).toEqual(complete);
+  });
+  it("does not lose finished work over a slip in what the answer says beside its two required fields",()=>{
+    const read=(extra:object)=>(normalizeExecutionFinal(JSON.stringify({...complete,...extra})) as {execution:Record<string,unknown>}).execution;
+    expect(read({unfinished:["the docs","the tests"]})).toMatchObject({completionStatus:"partial",failureMessage:"the docs\nthe tests"});
+    expect(read({completionStatus:"complete",failureType:null,failureMessage:null})).toEqual(complete);
+    expect(read({completionStatus:"partial"})).toMatchObject({completionStatus:"partial",failureType:"error",failureMessage:"the answer does not say what is left"});
+    expect(read({unfinished:null,completionStatus:"partial",failureType:"timeout",failureMessage:"m"})).toMatchObject({completionStatus:"partial",failureType:"timeout",failureMessage:"m"});
   });
   it("replays an answer captured before 2026-12-26 with the frozen decoder: accepted as captured, refused as refused",()=>{
     const old={changedFiles:["answer.txt"],diffPatch:"patch",...complete};
