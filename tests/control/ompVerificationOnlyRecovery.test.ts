@@ -130,7 +130,8 @@ it('worker publishes a verification-only acceptance without an execution artifac
  await writeAccepted(g.sourceDir,{protocol:1,envelopeHash:canonicalHash(g.input),executionId:'execution-recovery',configHash:g.input.claim.configHash,generation:2,acceptedAt:new Date().toISOString(),launch:'intended',worker:null});
  await runControlWorker(['--source-dir',g.sourceDir,'--execution-id','execution-recovery','--nonce','nonce-recovery']);
  const collected=await g.rpc('collect',{input:g.input,afterSeq:0});expect(collected.code,collected.stderr).toBe(0);
- const result=JSON.parse(collected.stdout);expect(result.terminal.status).toBe('succeeded');expect(result.candidate).toMatchObject({result:'complete',verificationOnly:true});
+ const result=JSON.parse(collected.stdout);expect(result.terminal.status).toBe('succeeded');// Its one phase called no agent, so only ccloop's own check registered. Mutation: count that phase as an agent's -> no proof, red.
+ expect(result.candidate).toMatchObject({result:'complete',verificationOnly:true,stopProof:{isolated:true}});
  expect(result.candidate.missing).toEqual([]);
  expect(result.decisions).toBeUndefined();expect(await readFile(join(g.runDir,'attempts/1/execution.json'),'utf8').catch(()=>'')).toBe('');
  expect(await readFile(join(g.sourceDir,'repo/answer.txt'),'utf8')).toBe('42\n');

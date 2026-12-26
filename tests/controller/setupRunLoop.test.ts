@@ -162,6 +162,22 @@ describe("setup commands in runLoop", () => {
     expect((await events(runDir)).at(-1)).toMatchObject({ type: "handoff_boundary", detail: "handoff requested during setup in attempt 1" });
   });
 
+  // Spec 2026-12-26-one-command-runner-design.md §2. The check leaves a process outside its group that holds its output, so its
+  // record is complete only after the drain. Mutation: drop `await checkInFlight` -> the run has ended with no outcome.json, red.
+  it("a verify phase that runs out of time ends only once its check has", async () => {
+    const escaped = join(await mkdtemp(join(tmpdir(), "ccloop-escaped-")), "pid");
+    dirs.push(join(escaped, ".."));
+    try {
+      const { persisted, runDir } = await runWith(undefined, new Recording(), undefined, 1_500,
+        [`perl -e 'use POSIX; setsid(); open(F, ">", "${escaped}"); print F $$; close F; sleep 30' & sleep 30`]);
+      expect(persisted.status).toBe("exhausted");
+      expect(JSON.parse(await readFile(join(runDir, "attempts", "1", "checks", "1", "outcome.json"), "utf8"))).toMatchObject({ aborted: true });
+    } finally {
+      const pid = Number(await readFile(escaped, "utf8").catch(() => "0"));
+      if (pid > 0) try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ }
+    }
+  });
+
   it("a refused setup registration with no handoff ends the run failed as for a phase", async () => {
     const adapter = new Recording();
     const { persisted, runDir } = await runWith(["true"], adapter, {
