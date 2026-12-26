@@ -3,12 +3,13 @@ import { runSetupCommands, type SetupOutcome } from "./setupCommands.js";
 import {testCrashPoint} from "../control/testCrashPoint.js";
 import {canonicalHash} from "../control/protocol.js";
 import {loadSavedResultRecovery,materializeSavedResult,boundSavedResultRuntime,assertSavedResultFence} from "../control/savedResultRecovery.js";
-import {persistSavedResultMode,readSavedResultMode,hasSavedResultEntry,enterSavedResultVerification,assertSavedResultUnmodified,recoverSavedResultEntry,persistSavedResultCompletion,runSavedResultCheck,prepareSavedResultVerification,hasPreparedSavedResultProof} from "./verifySavedResult.js";
+import {persistSavedResultMode,readSavedResultMode,hasSavedResultEntry,enterSavedResultVerification,assertSavedResultUnmodified,recoverSavedResultEntry,persistSavedResultCompletion,prepareSavedResultVerification,hasPreparedSavedResultProof} from "./verifySavedResult.js";
 import type { MaterializedAgentConfigV1 } from "../agents/types.js";
 import { captureExecutionFormatFailure, ExecutionFormatFailure, resolveCheckpointOriginalBase } from "./executionFormatFailure.js";
 import { bindExhaustedCandidate, captureExhaustedCompletion } from "./exhaustedCompletion.js";
 import {captureOmpWithoutFinal,bindOmpWithoutFinal} from "./ompWithoutFinal.js";
-import { changedPathsSinceRunBase, exitOf, judgeRedCheck, recordCheckBase, type CheckOutcomeV1 } from "./intermittentChecks.js";
+import { changedPathsSinceRunBase, judgeRedCheck, recordCheckBase, type CheckOutcomeV1 } from "./intermittentChecks.js";
+import { runCheck, type CheckRun } from "./checkRun.js";
 import { remainingTokens, minTokenCeiling, budgetAmountSchema, liveTokenThreshold, LIVE_TOKEN_STOP_REASON, type BudgetAmount, type TokenPolicy } from "../budget/tokenPolicy.js";
 import { ceilingReachedAtBoundary, LIVE_CEILING_STOP_REASON, phaseCeilingThreshold, type LiveCeiling } from "../budget/liveCeiling.js";
 import { execFile } from "node:child_process";
@@ -110,13 +111,6 @@ type RequiredChecksOutcome =
       verification: VerificationResult;
     };
 
-type ExecFileError = Error & {
-  stdout?: string;
-  stderr?: string;
-  code?: number | string | null;
-  signal?: string | null;
-};
-
 const BUDGET_EXHAUSTED_REASON = "runtime or token budget exhausted";
 
 // §5.2 of the contention design: a busy owner-transfer lock is a transient condition (a
@@ -157,10 +151,6 @@ class PhaseExecutionError extends Error {
   }
 }
 
-function isAbortError(error: unknown): boolean {
-  return error instanceof Error && error.name === "AbortError";
-}
-
 // §8.1: the two ways heartbeat.assertHeld() can refuse a side effect. Both abandon the
 // attempt in place; they differ only in the stop reason they carry, because "someone else
 // owns this run" and "this run's ownership could not be read" are not the same claim.
@@ -168,37 +158,17 @@ function isLeaseStopError(error: unknown): error is RunLeaseLostError | RunLease
   return error instanceof RunLeaseLostError || error instanceof RunLeaseUnverifiableError;
 }
 
-function buildRequiredCheckEvidence(
-  command: string,
-  status: "passed" | "failed",
-  stdout: string,
-  stderr: string,
-  error?: ExecFileError,
-): string {
-  const details = ["command output", `required check ${status}: ${command}`];
-  const trimmedStdout = stdout.trim();
-  const trimmedStderr = stderr.trim();
-
-  if (trimmedStdout) {
-    details.push(`stdout=${trimmedStdout}`);
-  }
-
-  if (trimmedStderr) {
-    details.push(`stderr=${trimmedStderr}`);
-  }
-
-  if (status === "failed") {
-    if (error?.code !== undefined && error.code !== null) {
-      details.push(`exit=${String(error.code)}`);
-    } else if (error?.signal) {
-      details.push(`signal=${error.signal}`);
-    } else if (error?.message) {
-      details.push(`error=${error.message}`);
-    }
-  }
-
+/** `failure` is the check run's own word for how it failed; null for a pass. */
+function buildRequiredCheckEvidence(command: string, { stdout, stderr, failure }: CheckRun): string {
+  const details = ["command output", `required check ${failure === null ? "passed" : "failed"}: ${command}`];
+  if (stdout.trim()) details.push(`stdout=${stdout.trim()}`);
+  if (stderr.trim()) details.push(`stderr=${stderr.trim()}`);
+  if (failure !== null) details.push(failure);
   return details.join(" | ");
 }
+
+/** Runs one check of the attempt, in the given worktree. */
+type CheckRunner = (command: string, cwd: string) => Promise<CheckRun>;
 
 function getVerificationPrimaryTargetPaths(
   contract: LoopContract,
@@ -220,8 +190,7 @@ async function runRequiredChecks(
   requiredChecks: string[],
   worktreePath: string,
   primaryTargetPaths: string[],
-  abortSignal?: AbortSignal,
-  checkRunner?:(command:string,index:number)=>Promise<{stdout:string;stderr:string}>,
+  runOne: CheckRunner,
   // Ruling R, option (b) (spec 2026-10-20-verifier-sees-checks-and-last-failure-design.md §3): true only on the
   // lineage's first attempt outside saved-result recovery; every other path keeps today's terminal state.
   checkFailureRetryable = false,
@@ -235,39 +204,19 @@ async function runRequiredChecks(
   const evidence: string[] = [];
   const results: RequiredCheckResult[] = [];
   const checkOutcomes: CheckOutcomeV1[] = [];
-  const runOnce = async (rawCommand: string) => {
-    try {
-      const { stdout, stderr } = await execFileAsync("sh", ["-c", rawCommand], { cwd: worktreePath, signal: abortSignal, maxBuffer: 10 * 1024 * 1024 });
-      return { exit: "0", stdout, stderr };
-    } catch (error) {
-      if (isAbortError(error)) throw error;
-      const execError = error as ExecFileError;
-      return { exit: exitOf(execError), stdout: execError.stdout ?? "", stderr: execError.stderr ?? "" };
-    }
-  };
 
-  for (const [checkIndex,rawCommand] of requiredChecks.entries()) {
+  for (const rawCommand of requiredChecks) {
     const command = `${label}${rawCommand}`;
-    try {
-      const { stdout, stderr } = checkRunner ? await checkRunner(rawCommand,checkIndex) : await execFileAsync("sh", ["-c", rawCommand], {
-        cwd: worktreePath,
-        signal: abortSignal,
-        maxBuffer: 10 * 1024 * 1024,
-      });
-      evidence.push(buildRequiredCheckEvidence(command, "passed", stdout, stderr));
-      results.push({ command, stdout, stderr });
-    } catch (error) {
-      if (isAbortError(error)) {
-        throw error;
-      }
-
-      const execError = error as ExecFileError;
+    const run = await runOne(rawCommand, worktreePath);
+    if (run.failure === null) {
+      evidence.push(buildRequiredCheckEvidence(command, run));
+      results.push({ command, stdout: run.stdout, stderr: run.stderr });
+    } else {
       const judged = changedPaths === undefined ? undefined
-        : await judgeRedCheck(command, worktreePath, { exit: exitOf(execError), stdout: execError.stdout ?? "", stderr: execError.stderr ?? "" },
-          () => runOnce(rawCommand), changedPaths);
+        : await judgeRedCheck(command, worktreePath, run, () => runOne(rawCommand, worktreePath), changedPaths);
       if (judged !== undefined) checkOutcomes.push(judged.outcome);
       if (judged?.green) {
-        evidence.push(buildRequiredCheckEvidence(command, "passed", judged.green.stdout, judged.green.stderr), judged.line!);
+        evidence.push(buildRequiredCheckEvidence(command, judged.green), judged.line!);
         results.push({ command, stdout: judged.green.stdout, stderr: judged.green.stderr });
         continue;
       }
@@ -281,7 +230,7 @@ async function runRequiredChecks(
           safeToRetry: checkFailureRetryable,
           evidence: [
             ...evidence,
-            buildRequiredCheckEvidence(command, "failed", execError.stdout ?? "", execError.stderr ?? "", execError),
+            buildRequiredCheckEvidence(command, run),
             ...(judged?.line ? [judged.line] : []),
           ],
           pauseSignals: [],
@@ -332,8 +281,9 @@ async function runVerification(
   context: AttemptContext,
   plan: AttemptPlan | null,
   execution: ExecutionResult,
-  onStarted?: () => void,
-  checkRunner?:(command:string,index:number)=>Promise<{stdout:string;stderr:string}>,
+  runOne: CheckRunner,
+  onStarted: (() => void) | undefined,
+  // Set in saved-result recovery, whose checks run once each under its durable no-replay records.
   beforeVerifier?:()=>Promise<void>,
   checkFailureRetryable = false,
   // Live notes (Orca follow-up G Part 5): taken only when an agent verifier is about to be called.
@@ -345,13 +295,12 @@ async function runVerification(
     contract.verification.requiredChecks,
     context.worktreePath,
     primaryTargetPaths,
-    context.abortSignal,
-    checkRunner,
+    runOne,
     checkFailureRetryable,
     "",
     // Intermittent checks (Orca spec 2026-12-02 §8.C): the primary repository's checks, outside saved-result recovery
     // (whose checks run once each under its durable no-replay records).
-    contract.verification.intermittentChecks === "rerun-v1" && checkRunner === undefined
+    contract.verification.intermittentChecks === "rerun-v1" && beforeVerifier === undefined
       ? () => changedPathsSinceRunBase(context.runDir, context.worktreePath) : undefined,
   );
   const checkOutcomes = requiredChecks.passed ? requiredChecks.checkOutcomes : undefined;
@@ -363,7 +312,7 @@ async function runVerification(
   // Multi-repo runs (spec 2026-10-24-multi-dir-projects §11.4): then each extra repository's checks, in contract order,
   // with that repository's worktree as cwd; the first failure stops them as before.
   for (const extra of context.extraWorktrees ?? []) {
-    const extraChecks = await runRequiredChecks(extra.requiredChecks, extra.worktreePath, primaryTargetPaths, context.abortSignal, undefined, checkFailureRetryable, `[${extra.key}] `);
+    const extraChecks = await runRequiredChecks(extra.requiredChecks, extra.worktreePath, primaryTargetPaths, runOne, checkFailureRetryable, `[${extra.key}] `);
     if (!extraChecks.passed) {
       return { ...extraChecks.verification, evidence: [...requiredChecks.evidence, ...extraChecks.verification.evidence], ...ownOutcomes };
     }
@@ -1713,6 +1662,8 @@ export interface RunControlHooks {
     // Agent selection (2026-09-26) §4.7b: true only when the phase returned its result; a phase settled
     // with no result, or only with usage observed before an abort, is false.
     completedWithResult: boolean;
+    /** Present and true on a verify phase that called no agent (its checks decided), so it had no agent process to register. */
+    withoutAgent?: true;
   }) => Promise<void>;
   onProcessRegistered?: (process: {
     pid: number;
@@ -1805,6 +1756,8 @@ export async function runLoopFromState(
   let observedTokens = 0;
   let observationsKnown = true;
   const settledPhases = new Set<string>();
+  /** The attempts whose verify phase called an agent. */
+  const agentVerified = new Set<number>();
   const settlePhase = async (
     phase: PhaseName,
     attempt: number,
@@ -1831,6 +1784,7 @@ export async function runLoopFromState(
       usageEvidence: result?.usageEvidence,
       ...(result?.modelUsage === undefined ? {} : { modelUsage: result.modelUsage }),
       completedWithResult: !usageOnly && result !== undefined && result !== null,
+      ...(phase === "verify" && !agentVerified.has(attempt) ? { withoutAgent: true as const } : {}),
     });
   };
   const persistHandoffBoundary = async (type: "handoff_boundary" | "handoff_interrupted", detail: string): Promise<RunState> => {
@@ -2061,6 +2015,21 @@ export async function runLoopFromState(
     let attemptStartHead: string | null = null;
     let resolvedSourceBase = options?.firstWorkspaceInput ? null : initializedBase;
     let verifierEntered = false;
+    // Spec 2026-12-26-one-command-runner-design.md §2: every check of the attempt runs here, in order, each with its own process
+    // record. The one in flight is kept, so that a phase that ran out of time does not settle or clean up under it.
+    let checkInFlight: Promise<unknown> = Promise.resolve();
+    let checksStarted = 0;
+    const checksUnder = (phaseSignal: AbortSignal): CheckRunner => (command, cwd) => {
+      checksStarted += 1;
+      const run = runCheck(command, {
+        cwd,
+        processDir: join(runDir, "attempts", String(attempt), "checks", String(checksStarted)),
+        signal: options?.phaseSignal === undefined ? phaseSignal : AbortSignal.any([phaseSignal, options.phaseSignal]),
+        onProcessRegistered: providerOptions?.onProcessRegistered,
+      });
+      checkInFlight = run.catch(() => undefined);
+      return run;
+    };
 
     try {
       const startHead = await markStart(worktreePath);
@@ -2090,8 +2059,7 @@ export async function runLoopFromState(
         verifierEntered=true;activePhase='verify';
         const verifyTimeoutMs=getPhaseTimeoutMs(contract,state);
         const checked=await runPhaseWithTimeout(verifyTimeoutMs,async(signal)=>{
-          const result=await runRequiredChecks(contract.verification.requiredChecks,worktreePath!,observedPaths,signal,
-            (command,index)=>runSavedResultCheck(runDir,worktreePath!,command,index,options?.phaseSignal?AbortSignal.any([signal,options.phaseSignal]):signal,providerOptions?.onProcessRegistered));
+          const result=await runRequiredChecks(contract.verification.requiredChecks,worktreePath!,observedPaths,checksUnder(signal));
           if(!result.passed)return result.verification;
           return enforceVerificationContract(contract,{approved:true,rejectCategory:'',primaryTargetPaths:observedPaths,failingCommand:null,safeToRetry:false,evidence:result.evidence,pauseSignals:[],stopSignals:[],tokenUsage:0});
         },{awaitAbortedResult:true});
@@ -2524,15 +2492,15 @@ export async function runLoopFromState(
             {...buildAttemptContext(contract, state, runDir, attempt, worktreePath, abortSignal, plan, completedExecution, providerOptions),...(recovery?{savedExecution:{originalBase:recovery.originalBase,candidateHead:recovery.snapshot.head,changedPaths:recovery.actualChangedPaths}}:{}),onObservedUsage,idleLedger},
             plan,
             completedExecution,
+            checksUnder(abortSignal),
             options?.taskResultInput === undefined ? undefined : () => {
               // This is actual verification entry. Metadata queues independently of the measured operation.
               startedCapture = captureResult(attempt, worktreePath!, completedExecution, undefined, true)
                 .catch((error: unknown) => { startedCaptureError = error; });
             },
-            recovery ? (command,index)=>runSavedResultCheck(runDir,worktreePath!,command,index,options?.phaseSignal ? AbortSignal.any([abortSignal,options.phaseSignal]) : abortSignal,providerOptions?.onProcessRegistered) : undefined,
             recovery ? ()=>assertSavedResultUnmodified(runDir,worktreePath!,recovery,state) : undefined,
             attempt + inheritedAttempts === 1 && recovery === undefined,
-            () => notesAt("verify", attempt),
+            () => { agentVerified.add(attempt); return notesAt("verify", attempt); },
           ),
           { awaitAbortedResult: recovery !== undefined || attemptAdapter.awaitAbortedPhaseCleanup === true, liveTokenThreshold: phaseTokenThreshold(), liveCeiling: phaseCeiling() },
         );
@@ -2553,6 +2521,7 @@ export async function runLoopFromState(
         if (startedCaptureError !== null) throw startedCaptureError;
         throw error;
       }
+      await checkInFlight;
 
       if (handoffAborted() && !(recovery && verifyOutcome.timedOut)) {
         await settlePhase("verify", attempt, verifyOutcome.elapsedMs, verifyOutcome.result);

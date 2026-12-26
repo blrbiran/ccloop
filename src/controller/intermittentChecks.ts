@@ -18,6 +18,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { judgeObservations, parseTestOutcomes, type JudgedClassification, type Observation } from "../testOutcomes/testOutcomes.js";
+import type { CheckRun } from "./checkRun.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -39,8 +40,6 @@ export type CheckOutcomeV1 = {
   /** The test and support files the change touched, when they decided the verdict. */
   touchedTestFiles: string[];
 };
-
-export type CheckRun = { exit: string; stdout: string; stderr: string };
 
 export type JudgedCheck = {
   passed: boolean;
@@ -83,14 +82,11 @@ export async function changedPathsSinceRunBase(runDir: string, worktreePath: str
   }
 }
 
-/** The exit of a failed `execFile`: its code, else its signal. */
-export function exitOf(error: { code?: unknown; signal?: unknown } | undefined): string {
-  if (error?.code !== undefined && error.code !== null) return String(error.code);
-  if (typeof error?.signal === "string") return `signal ${error.signal}`;
-  return "error";
-}
-
-const observe = (run: CheckRun, cwd: string): Observation => ({ exit: run.exit, timedOut: false, parse: parseTestOutcomes(`${run.stdout}\n${run.stderr}`, cwd) });
+/** A run whose output lost a part may have named a failing test in that part, so its tests count as not read. */
+const observe = (run: CheckRun, cwd: string): Observation => {
+  const parse = parseTestOutcomes(`${run.stdout}\n${run.stderr}`, cwd);
+  return { exit: run.exit, timedOut: false, parse: run.incomplete ? { ...parse, parseStatus: "ambiguous" } : parse };
+};
 const named = (identity: { file: string; testPath: string[] }) => ({ file: identity.file, testPath: [...identity.testPath] });
 
 /**

@@ -81,7 +81,8 @@ async function readCompletedPhases(sourceDir: string): Promise<number | null> {
 
 /**
  * Agent selection (2026-09-26) §4.7b / §12 C7: the worker counts every phase that completed with a result.
- * Such a phase ran a provider process, so a run that counted one but registered none cannot prove isolation.
+ * Such a phase ran a provider process, so a run that counted one but registered none cannot prove isolation. A verify phase
+ * whose checks decided without an agent is not counted.
  */
 export async function recordCompletedPhase(sourceDir: string): Promise<void> {
   const current = await readCompletedPhases(sourceDir);
@@ -140,9 +141,10 @@ export async function proveStopped(record: StopProofRecord, deps: StopProofDeps 
   if (!(await ownerReleased(record.sourceDir))) return null;
   const second = await readProcesses(record.sourceDir);
   if (second === null || !(await probeAll(second, probe))) return null;
-  // §4.7b: zero registrations prove isolation only when no phase completed with a result.
+  // §4.7b: no agent registration proves isolation only when no agent phase completed with a result. ccloop registers its own
+  // commands itself, so one of those says nothing about whether the adapter registers its process.
   const completed = await readCompletedPhases(record.sourceDir);
-  if (completed === null || (completed > 0 && second.length === 0)) return null;
+  if (completed === null || (completed > 0 && second.every(({ phase }) => phase === "setup" || phase === "verify-check"))) return null;
 
   // Each call still probes both times. Stable evidence bytes keep repeated and concurrent collects on one artifact.
   const evidence = {

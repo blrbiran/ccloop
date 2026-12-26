@@ -7,7 +7,8 @@ import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import { spawn } from "node:child_process";
 import type { Writable } from "node:stream";
-import { runSetupCommands, SETUP_DRAIN_CUT_MARKER, SETUP_GATE_SCRIPT, SETUP_LOG_TRUNCATED_MARKER } from "../../src/controller/setupCommands.js";
+import { runSetupCommands, SETUP_DRAIN_CUT_MARKER, SETUP_LOG_TRUNCATED_MARKER } from "../../src/controller/setupCommands.js";
+import { GATE_SCRIPT } from "../../src/controller/worktreeCommand.js";
 import { reapRunProcesses } from "../../src/ownership/reapRunProcesses.js";
 
 // Task setup commands (spec 2026-11-04 §4.4, changed by Orca spec 2026-12-24-checks-decide §3): a contract's setup runs in the
@@ -201,7 +202,7 @@ describe("runSetupCommands", () => {
   it("the gate closed without a newline exits 125 and never runs the command", async () => {
     const { root } = await repo();
     const gated = (open: boolean) => new Promise<number | null>((resolve) => {
-      const child = spawn("sh", ["-c", SETUP_GATE_SCRIPT, "sh", "touch ran"], { cwd: root, stdio: ["ignore", "ignore", "ignore", "pipe"] });
+      const child = spawn("sh", ["-c", GATE_SCRIPT, "sh", "touch ran"], { cwd: root, stdio: ["ignore", "ignore", "ignore", "pipe"] });
       (child.stdio[3] as Writable).end(open ? "\n" : "");
       child.once("close", resolve);
     });
@@ -281,8 +282,9 @@ describe("runSetupCommands", () => {
     const { root, logDir } = await repo();
     const escaped = join(root, "node_modules", "escaped.pid");
     try {
-      // The shell exits at once; the escaped process keeps the pipe open past the 1 s limit, inside the 2 s drain.
-      const outcome = await runSetupCommands([`mkdir -p node_modules; perl -e 'use POSIX; setsid(); open(F, ">", "${escaped}"); print F $$; close F; sleep 30' & echo before-exit`], root, logDir, undefined, 1_000);
+      // The shell exits once the process has escaped, which keeps the pipe open past the limit, inside the 2 s drain. (What is
+      // still in the group when the shell exits is killed then.)
+      const outcome = await runSetupCommands([`mkdir -p node_modules; perl -e 'use POSIX; setsid(); open(F, ">", "${escaped}"); print F $$; close F; sleep 30' & while [ ! -s "${escaped}" ]; do sleep 0.02; done; echo before-exit`], root, logDir, undefined, 1_500);
       expect(outcome).toEqual(CLEAN);
       const log = await readFile(join(logDir, "setup-1.log"), "utf8");
       expect(log).toContain("before-exit");

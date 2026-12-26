@@ -366,7 +366,9 @@ export async function runControlWorker(argv: string[], options: ControlWorkerOpt
       await assertSourceOurs();
       if (request !== null) {
         armRequest(request);
-        throw new Error("control-handoff-latched-before-prompt");
+        // A check sends no prompt: it goes on, and the run stops after verify or at the request's deadline. Refusing it would
+        // throw away the checks that already finished.
+        if (registration.phase !== "verify-check") throw new Error("control-handoff-latched-before-prompt");
       }
     };
     if (!isLoopEnvelope(envelope)) {
@@ -445,7 +447,7 @@ export async function runControlWorker(argv: string[], options: ControlWorkerOpt
       },
       onPhaseSettled: async (observation) => {
         await assertSourceOurs();
-        if (observation.completedWithResult) {
+        if (observation.completedWithResult && observation.withoutAgent !== true) {
           await recordCompletedPhase(sourceDir);
           await assertSourceOurs();
         }

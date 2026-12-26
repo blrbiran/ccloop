@@ -1,14 +1,13 @@
 import {it,expect,vi} from "vitest";
 import {execFile} from "node:child_process";
 import {promisify} from "node:util";
-import {readdir,readFile,writeFile,rm} from "node:fs/promises";
+import {readFile,writeFile,rm} from "node:fs/promises";
 import {join,resolve} from "node:path";
 import {savedRecoveryFixture} from "./savedRecoveryFixture.js";
 import {sealCodex,writeAgentsTable} from "./agentsFixture.js";
 import {readUsageEvents} from "../../src/control/usage.js";
 import {loadScaledMs} from "../helpers/loadScale.js";
 import {reapLeakedProcesses} from "../setup/leakedProcesses.js";
-import {readProcessStart} from "../../src/ownership/ownerLiveness.js";
 const exec=promisify(execFile);
 async function nativeWorld(extraEnv:Record<string,string>={}){
  const f=await savedRecoveryFixture(),fake=join(f.root,'verifier.mjs'),calls=join(f.root,'provider-calls'),checks=join(f.root,'checks');
@@ -39,35 +38,25 @@ console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:10,output_
  };
  // Removing the root under a live worker is a race: it creates files between rm's readdir and its rmdir, and the ENOTEMPTY
  // thrown from a `finally` replaces the failure that led there. That is a cause of the ENOTEMPTY reds, seen by injection.
- // So `remove`, for every `finally`, first stops at once whatever still runs for this world:
- // - what names the root in its argv (the worker, the verifier), by process group: a worker's git children do not name it;
- // - a validation check, which no argv ties to the root: it is a detached `node -e <wrapper>` with the root only as its cwd
- //   (runSavedResultCheck). Its recorded group is stopped, if the pid still has the recorded start time. A worker killed
- //   before it wrote that record leaves no check: the wrapper exits when its stdin closes with no command.
+ // So `remove`, for every `finally`, first stops at once whatever still runs for this world: what names the root in its argv
+ // (the worker, the verifier), by process group. A worker's git children do not name it. Nor does a check, but its group ends
+ // with the worker that runs it (worktreeCommand.ts).
  // Stopping hides a worker that should have exited by itself, so a test that passed calls `finish` as its last step: it
  // gives what is left the leak guard's 3 s and fails naming it. Only a test that leaves its worker running on purpose does not.
  const groups=new Set<number>();
  const gone=(pgid:number)=>{try{process.kill(-pgid,0);return false;}catch{return true;}};
- const liveChecks=async()=>{
-  const dir=join(f.runDir,'saved-result-checks'),live:number[]=[];
-  for(const index of await readdir(dir).catch(()=>[] as string[])){
-   const record=await readFile(join(dir,index,'process.json'),'utf8').then(JSON.parse,()=>null);
-   if(record!==null&&await readProcessStart(record.pid)===record.startedAt)live.push(record.pgid);
-  }
-  return live;
- };
  const stop=async(pgids:Iterable<number>)=>{
   const all=[...pgids];for(const pgid of all)try{process.kill(-pgid,'SIGKILL');}catch{/* no member left */}
   for(const until=Date.now()+loadScaledMs(3_000);Date.now()<until&&!all.every(gone);)await new Promise(r=>setTimeout(r,10));
  };
  const finish=async()=>{
   const left=await reapLeakedProcesses(f.root);for(const p of left)groups.add(p.pid);
-  const names=[...left.map(p=>`${p.pid} ${p.command}`),...(await liveChecks()).map(pgid=>`${pgid} saved-result check`)];
+  const names=left.map(p=>`${p.pid} ${p.command}`);
   if(names.length>0)throw Error(`the test left ${names.length} live process(es) behind:\n${names.join('\n')}`);
  };
  const remove=async()=>{
   for(const p of await reapLeakedProcesses(f.root,0))groups.add(p.pid);
-  await stop(groups);await stop(await liveChecks());
+  await stop(groups);
   await rm(f.root,{recursive:true,force:true});
  };
  return {...f,calls,checks,rpc,finish,remove};
@@ -94,21 +83,6 @@ it('a passed test that leaves its worker running fails and names it',async()=>{
  const root=await mkdtemp('/private/tmp/t6-held-'),{f,start}=await heldWorld(root);
  // mutation: finish() stops without failing -> resolves, red.
  try{const pid=await start();await expect(f.finish()).rejects.toThrow(`${pid} `);}finally{await f.remove();await rm(root,{recursive:true,force:true});}
-},loadScaledMs(30_000));
-it('finds and stops a validation check that only its working directory ties to the world',async()=>{
- const root=await mkdtemp('/private/tmp/t6-check-'),script=join(root,'controller.mjs'),f=await nativeWorld();
- await writeFile(script,`import {runSavedResultCheck} from ${JSON.stringify('file://'+resolve('dist/src/controller/verifySavedResult.js'))};await runSavedResultCheck(${JSON.stringify(f.runDir)},${JSON.stringify(f.root)},'printf x > check-running; exec sleep 600',0,undefined);`);
- const {spawn}=await import('node:child_process'),owner=spawn(process.execPath,[script],{stdio:'ignore'}),closed=new Promise<void>(done=>owner.once('close',()=>done()));let pgid:number|undefined;
- try{
-  await waitFile(join(f.root,'check-running'));owner.kill('SIGKILL');await closed;
-  const path=join(f.runDir,'saved-result-checks/0/process.json'),bytes=await readFile(path,'utf8'),record=JSON.parse(bytes);pgid=record.pgid;
-  // mutation: liveChecks() ignores the start time -> a recycled pid would be blamed and killed; finish() rejects, red.
-  await writeFile(path,JSON.stringify({...record,startedAt:'Thu Jan  1 00:00:00 1970'}));await f.finish();await writeFile(path,bytes);
-  // mutation: liveChecks() finds nothing -> resolves, red.
-  await expect(f.finish()).rejects.toThrow(`${pgid} saved-result check`);
-  // mutation: remove() does not stop the checks -> the group is still there, red.
-  await f.remove();expect(()=>process.kill(-pgid!,0)).toThrow();
- }finally{owner.kill('SIGKILL');if(pgid)try{process.kill(-pgid,'SIGKILL');}catch{}await closed;await f.remove();await rm(root,{recursive:true,force:true});}
 },loadScaledMs(30_000));
 it('names a launch that no worker claimed instead of waiting for its worker',async()=>{
  const f=await nativeWorld({CCLOOP_WORKER_RECEIPT_TIMEOUT_MS:'1'});
@@ -243,23 +217,6 @@ it.each(['before-entry','usage-settled'])('admits an explicit successor after %s
  }finally{if(pid)try{process.kill(pid,'SIGKILL');}catch{}await f.remove();await next.remove();await rm(root,{recursive:true,force:true});}
 },loadScaledMs(30_000));
 
-it('reaps the real isolated validation child group after its controller dies',async()=>{
- const root=await mkdtemp('/private/tmp/t6-reap-'),runDir=join(root,'run'),marker=join(root,'child-running'),script=join(root,'controller.mjs');
- const {mkdir}=await import('node:fs/promises');await mkdir(runDir,{mode:0o700});
- const quote=(s:string)=>"'"+s.replaceAll("'","'\\''")+"'";
- const command=quote(process.execPath)+' -e '+quote(`require('node:fs').writeFileSync(${JSON.stringify(marker)},String(process.pid));setInterval(()=>{},1000);`);
- await writeFile(script,`import {runSavedResultCheck} from ${JSON.stringify('file://'+resolve('dist/src/controller/verifySavedResult.js'))};await runSavedResultCheck(${JSON.stringify(runDir)},${JSON.stringify(root)},${JSON.stringify(command)},0,undefined);`);
- const {spawn}=await import('node:child_process'),owner=spawn(process.execPath,[script],{stdio:'ignore'});let pgid:number|undefined;
- const closed=new Promise<void>(resolve=>owner.once('close',()=>resolve()));
- try{
-  await waitFile(marker);const record=JSON.parse(await readFile(join(runDir,'saved-result-checks/0/process.json'),'utf8'));pgid=record.pgid;
-  owner.kill('SIGKILL');await closed;expect(()=>process.kill(-pgid!,0)).not.toThrow();
-  const {reapRunProcesses}=await import('../../src/ownership/reapRunProcesses.js');const result=await reapRunProcesses(runDir,{graceMs:100,timeoutMs:1000,pollMs:10});
-  expect(result).toEqual({ok:true,reaped:1});expect(()=>process.kill(-pgid!,0)).toThrow();
-  expect(await readFile(join(runDir,'events.jsonl'),'utf8')).toContain('verify-check');
- }finally{owner.kill('SIGKILL');if(pgid)try{process.kill(-pgid,'SIGKILL');}catch{}await closed;await rm(root,{recursive:true,force:true});}
-},loadScaledMs(30_000));
-
 it.each(['before-entry','entry-fsynced'])('missing lifecycle markers after %s cannot authorize replay or known zero usage',async point=>{
  const root=await mkdtemp('/private/tmp/t6-marker-'),marker=join(root,'crashed');
  const f=await nativeWorld({NODE_ENV:'test',CCLOOP_CONTROL_TEST_CRASH_POINT:`saved-result-${point}`,CCLOOP_CONTROL_TEST_CRASH_MARKER:marker});let pid:number|undefined;
@@ -285,15 +242,15 @@ it('owner death before validation command release cannot run an empty shell, and
  await writeFile(join(home,'.profile'),'printf profile > '+quote(profileMarker)+'\n');
  await exec('/bin/sh',['-lc','true'],{cwd:root,env:{...process.env,HOME:home}});expect(await readFile(profileMarker,'utf8')).toBe('profile');await rm(profileMarker);
  const command=quote(process.execPath)+' -e '+quote(`require('node:fs').writeFileSync(${JSON.stringify(commandMarker)},'ran');`);
- await writeFile(script,`import {writeFile} from 'node:fs/promises';import {runSavedResultCheck} from ${JSON.stringify('file://'+resolve('dist/src/controller/verifySavedResult.js'))};await runSavedResultCheck(${JSON.stringify(runDir)},${JSON.stringify(root)},${JSON.stringify(command)},0,undefined,async()=>{await writeFile(${JSON.stringify(ready)},'ready');await new Promise(()=>{});});`);
+ await writeFile(script,`import {writeFile} from 'node:fs/promises';import {runCheck} from ${JSON.stringify('file://'+resolve('dist/src/controller/checkRun.js'))};await runCheck(${JSON.stringify(command)},{cwd:${JSON.stringify(root)},processDir:${JSON.stringify(join(runDir,'check'))},onProcessRegistered:async()=>{await writeFile(${JSON.stringify(ready)},'ready');await new Promise(()=>{});}});`);
  const {spawn}=await import('node:child_process'),owner=spawn(process.execPath,[script],{env:{...process.env,HOME:home},stdio:'ignore'});const closed=new Promise<void>(resolve=>owner.once('close',()=>resolve()));let pgid:number|undefined;
  try{
-  await waitFile(ready);pgid=JSON.parse(await readFile(join(runDir,'saved-result-checks/0/process.json'),'utf8')).pgid;owner.kill('SIGKILL');await closed;
+  await waitFile(ready);pgid=JSON.parse(await readFile(join(runDir,'check/process.json'),'utf8')).pgid;owner.kill('SIGKILL');await closed;
   let gone=false;for(const until=Date.now()+loadScaledMs(3_000);Date.now()<until;){try{process.kill(-pgid!,0);}catch{gone=true;break;}await new Promise(r=>setTimeout(r,10));}expect(gone).toBe(true);
   await expect(readFile(profileMarker)).rejects.toMatchObject({code:'ENOENT'});await expect(readFile(commandMarker)).rejects.toMatchObject({code:'ENOENT'});
   // Authored whitespace is still an explicitly released shell command; no trim-based reinterpretation. No login profile
   // runs (Orca spec 2026-12-24-checks-decide §2 P4): it would reorder the PATH the check is meant to see.
-  await writeFile(script,`import {runSavedResultCheck} from ${JSON.stringify('file://'+resolve('dist/src/controller/verifySavedResult.js'))};await runSavedResultCheck(${JSON.stringify(join(root,'released-run'))},${JSON.stringify(root)},${JSON.stringify(' \n '+command)},0,undefined);`);
+  await writeFile(script,`import {runCheck} from ${JSON.stringify('file://'+resolve('dist/src/controller/checkRun.js'))};await runCheck(${JSON.stringify(' \n '+command)},{cwd:${JSON.stringify(root)},processDir:${JSON.stringify(join(root,'released-run'))}});`);
   await exec(process.execPath,[script],{env:{...process.env,HOME:home}});expect(await readFile(commandMarker,'utf8')).toBe('ran');
   await expect(readFile(profileMarker)).rejects.toMatchObject({code:'ENOENT'});
  }finally{owner.kill('SIGKILL');if(pgid)try{process.kill(-pgid,'SIGKILL');}catch{}await closed;await rm(root,{recursive:true,force:true});}

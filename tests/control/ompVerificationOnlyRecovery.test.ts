@@ -119,7 +119,7 @@ it('runs a funded verification-only recovery without entering plan, execute or p
  expect(loaded.verificationOnly).toBe(true);expect(loaded.execution).toBeUndefined();
  const adapter={plan:async()=>{throw Error('provider plan entered');},execute:async()=>{throw Error('provider execute entered');},verify:async()=>{throw Error('provider verify entered');}};
  const state=await runLoop(g.input.work.contract,g.runDir,adapter,{taskResultInput:g.input,savedResultRecovery:g.input,workGrant:g.input.claim.grant.work});
- expect(state.status,state.stopReason??'').toBe('succeeded');expect(await readFile(join(g.runDir,'saved-result-checks/0/outcome.json'),'utf8')).toContain('"code":0');
+ expect(state.status,state.stopReason??'').toBe('succeeded');expect(await readFile(join(g.runDir,'attempts/1/checks/1/outcome.json'),'utf8')).toContain('"code":0');
  expect(await readFile(join(g.runDir,'attempts/1/execution.json'),'utf8').catch(()=>'')).toBe('');
 },30000);
 it('worker publishes a verification-only acceptance without an execution artifact or provider call',async()=>{
@@ -143,15 +143,15 @@ it('a completed check cannot run again on a restarted verification-only recovery
  await atomicReplacePrivateFile(g.sourceDir,join(g.sourceDir,'control/envelope.json'),Buffer.from(canonicalJson(g.input)));
  await writeAccepted(g.sourceDir,{protocol:1,envelopeHash:canonicalHash(g.input),executionId:'execution-recovery',configHash:g.input.claim.configHash,generation:2,acceptedAt:new Date().toISOString(),launch:'intended',worker:null});
  await runControlWorker(['--source-dir',g.sourceDir,'--execution-id','execution-recovery','--nonce','nonce-recovery']);
- const outcome=await readFile(join(g.runDir,'saved-result-checks/0/outcome.json'));
- const processRecord=await readFile(join(g.runDir,'saved-result-checks/0/process.json'));
+ const outcome=await readFile(join(g.runDir,'attempts/1/checks/1/outcome.json'));
+ const processRecord=await readFile(join(g.runDir,'attempts/1/checks/1/process.json'));
  const usage=await readFile(join(g.sourceDir,'control/usage.json'));
  const state=JSON.parse(await readFile(join(g.runDir,'loop-state.json'),'utf8')) as RunState;
  const adapter={plan:async()=>{throw Error('provider plan entered');},execute:async()=>{throw Error('provider execute entered');},verify:async()=>{throw Error('provider verify entered');}};
  const runtime=JSON.parse(await readFile(join(g.runDir,'loop-contract.json'),'utf8'));
  const result=await runLoopFromState(runtime,g.runDir,adapter,state,undefined,undefined,{savedResultRecovery:g.input});
- expect(result.status).toBe('succeeded');expect(await readFile(join(g.runDir,'saved-result-checks/0/outcome.json'))).toEqual(outcome);
- expect(await readFile(join(g.runDir,'saved-result-checks/0/process.json'))).toEqual(processRecord);
+ expect(result.status).toBe('succeeded');expect(await readFile(join(g.runDir,'attempts/1/checks/1/outcome.json'))).toEqual(outcome);
+ expect(await readFile(join(g.runDir,'attempts/1/checks/1/process.json'))).toEqual(processRecord);
  expect(await readFile(join(g.sourceDir,'control/usage.json'))).toEqual(usage);
  expect(await readFile(`${f.marker}.calls`,'utf8')).toBe('plan\nexecute\n');
 },60000);
@@ -160,7 +160,7 @@ it('a failed decisive command remains unaccepted with no provider verification',
  const f=await source({checkCommand:'false'}),g=await recovery(f);
  const adapter={plan:async()=>{throw Error('provider plan entered');},execute:async()=>{throw Error('provider execute entered');},verify:async()=>{throw Error('provider verify entered');}};
  const state=await runLoop(g.input.work.contract,g.runDir,adapter,{taskResultInput:g.input,savedResultRecovery:g.input,workGrant:g.input.claim.grant.work});
- expect(state.status).not.toBe('succeeded');expect(await readFile(join(g.runDir,'saved-result-checks/0/outcome.json'),'utf8')).toContain('"code":1');
+ expect(state.status).not.toBe('succeeded');expect(await readFile(join(g.runDir,'attempts/1/checks/1/outcome.json'),'utf8')).toContain('"code":1');
 },30000);
 
 it('refuses checks that could rely on ignored bytes absent from the published Git tree',async()=>{

@@ -1,5 +1,4 @@
 import {z} from "zod";
-import {StringDecoder} from "node:string_decoder";
 import {testCrashPoint} from "../control/testCrashPoint.js";
 import {createHash} from "node:crypto";
 import {lstat,readdir,readFile,mkdir,realpath} from "node:fs/promises";
@@ -178,40 +177,6 @@ export async function recoverSavedResultEntry(runDir:string,state:RunState,loade
   return {...state,status:"blocked_waiting_human",waitingOnHuman:true,stopReason:allowResult?"saved-result-verification-interrupted":"saved-result-source-stale",lastTransitionAt:new Date().toISOString(),
    savedResult:{...state.savedResult!,entry:{candidateHash:entry.candidateHash,protectedInputsHash:entry.protectedInputsHash,enteredAt:entry.enteredAt}},budgetSnapshot};
  }
-}
-
-import {spawn} from "node:child_process";
-import {readProcessStart} from "../ownership/ownerLiveness.js";
-/** The shell receives no command until its isolated group identity has been durably registered. */
-export async function runSavedResultCheck(runDir:string,tree:string,command:string,index:number,signal:AbortSignal|undefined,onRegistered?: (p:{pid:number;pgid:number;startedAt:string;phase:string})=>Promise<void>):Promise<{stdout:string;stderr:string}>{
- const dir=join(runDir,"saved-result-checks",String(index));await mkdir(dir,{recursive:true,mode:0o700});
- const wrapper="let s='';process.stdin.on('data',b=>s+=b);process.stdin.on('end',()=>{if(s.length===0)process.exit(1);const c=require('node:child_process').spawn('/bin/sh',['-c',s],{stdio:'inherit'});c.on('error',()=>process.exit(127));c.on('exit',(code,signal)=>process.exit(code??1));});";
- const child=spawn(process.execPath,["-e",wrapper],{cwd:tree,detached:true,stdio:["pipe","pipe","pipe"]});
- let stdout="",stderr="",exceeded=false,aborted=false;let timer:NodeJS.Timeout|undefined;
- // ESRCH: the group is gone. EPERM: on macOS kill() answers EPERM for a group whose members have all exited but are not
- // yet reaped (after SIGTERM the shell and its children are reparented and reaped asynchronously). Nothing is left to
- // signal in either case; throwing there turned an abort, or a passed check, into a failed check.
- const kill=(sig:NodeJS.Signals)=>{if(child.pid)try{process.kill(-child.pid,sig);}catch(error){const code=(error as NodeJS.ErrnoException).code;if(code!=="ESRCH"&&code!=="EPERM")throw error;}};
- const abort=()=>{if(aborted)return;aborted=true;kill("SIGTERM");timer=setTimeout(()=>kill("SIGKILL"),100);};
- const closed=new Promise<number|null>((resolve,reject)=>{child.once("error",reject);child.once("close",code=>resolve(code));});
- child.stdin.on("error",()=>undefined);
- const outDecoder=new StringDecoder("utf8"),errDecoder=new StringDecoder("utf8");
- child.stdout.on("data",b=>{if(Buffer.byteLength(stdout)+b.length>10*1024*1024){exceeded=true;abort();}else stdout+=outDecoder.write(b);});
- child.stderr.on("data",b=>{if(Buffer.byteLength(stderr)+b.length>10*1024*1024){exceeded=true;abort();}else stderr+=errDecoder.write(b);});
- signal?.addEventListener("abort",abort,{once:true});
- try{
-  await new Promise<void>((resolve,reject)=>{child.once("spawn",resolve);child.once("error",reject);});
-  const startedAt=await readProcessStart(child.pid!);if(!startedAt)throw Error("saved-result-check-process-identity-unavailable");
-  const processRecord={pid:child.pid!,pgid:child.pid!,startedAt,phase:"verify-check"};
-  await atomicReplacePrivateFile(runDir,join(dir,"process.json"),Buffer.from(canonicalJson(processRecord)));
-  await onRegistered?.(processRecord);
-  if(signal?.aborted){abort();}else child.stdin.end(command);
-  const code=await closed;stdout+=outDecoder.end();stderr+=errDecoder.end();kill("SIGKILL");
-  await atomicReplacePrivateFile(runDir,join(dir,"outcome.json"),Buffer.from(canonicalJson({code,aborted,exceeded})));
-  if(aborted)throw Object.assign(Error("saved-result-check-aborted"),{name:"AbortError",stdout,stderr});
-  if(code!==0||exceeded)throw Object.assign(Error("saved-result-check-failed"),{code,stdout,stderr});
-  return {stdout,stderr};
- }finally{signal?.removeEventListener("abort",abort);clearTimeout(timer);kill("SIGKILL");child.stdin.destroy();await closed.catch(()=>undefined);}
 }
 
 export async function readSavedResultBudget(runDir:string,loaded:LoadedSavedResult,state:RunState):Promise<RunState["budgetSnapshot"]>{

@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import type { LoopContract } from "../../src/contract/schema.js";
 import { collectExecution } from "../../src/control/collect.js";
 import { atomicReplacePrivateFile, ensurePrivateDirectory } from "../../src/control/paths.js";
-import { canonicalHash, canonicalJson, type LoopStartEnvelope } from "../../src/control/protocol.js";
+import { canonicalHash, canonicalJson, type HandoffRequestV1, type LoopStartEnvelope } from "../../src/control/protocol.js";
 import { parseCodexConfig } from "../../src/runtime/codex/protocol.js";
 import { sealCodex } from "./agentsFixture.js";
 import { proveStopped, recordCompletedPhase, type StopProofRecord } from "../../src/control/stopProof.js";
@@ -132,6 +133,17 @@ describe("stop proof against zero registrations (spec §4.7b, §9 criterion 5b)"
     expect(await proveStopped(f.record, { graceMs: 0, probeGroup: async () => "quiet" })).toMatchObject({ isolated: true });
   });
 
+  // Spec 2026-12-26-one-command-runner-design.md §2: ccloop registers its own commands, which says nothing about the adapter.
+  // Mutation: count every registration -> a proof, red.
+  it("gives no proof when only ccloop's own commands registered for a completed agent phase", async () => {
+    const f = await stoppedSource();
+    const at = { pid: 123, pgid: 123, startedAt: "start", registeredAt: new Date().toISOString() };
+    await writeFile(join(f.sourceDir, "control", "processes.json"), JSON.stringify([{ ...at, phase: "setup" }, { ...at, phase: "verify-check" }]));
+    expect(await proveStopped(f.record, { graceMs: 0, probeGroup: async () => "quiet" })).toMatchObject({ isolated: true });
+    await recordCompletedPhase(f.sourceDir);
+    expect(await proveStopped(f.record, { graceMs: 0, probeGroup: async () => "quiet" })).toBeNull();
+  });
+
   it("counts privately and fails closed on a count it cannot read", async () => {
     const f = await stoppedSource();
     await recordCompletedPhase(f.sourceDir);
@@ -147,13 +159,7 @@ describe("stop proof against zero registrations (spec §4.7b, §9 criterion 5b)"
 });
 
 describe("the control worker counts completed phases", () => {
-  // Rewritten for agent selection (2026-09-26, human ruling: "同意修改几个仓库的现有test"; controller ruling W1-19): the
-  // worker reads the sealed materialized agent config for the same integration-mode fake codex and a protocol-2
-  // envelope carrying its hash and selection; it still counts exactly the three phases completed with a result, the
-  // codex adapter still registers three groups, and the run still proves isolation.
-  // ERRATUM (human ruling S6, 2026-09-27, session f341f05f): the envelope named above is now protocol 3, work tagged kind "loop".
-  it("writes one count per phase a registering adapter completed, and the run still proves isolation", async () => {
-    const runtime = await codexFixture("integration");
+  async function runWorker(runtime: Awaited<ReturnType<typeof codexFixture>>): Promise<{ controlDir: string; envelope: LoopStartEnvelope }> {
     await mkdir(join(runtime.dir, "input"));
     const sealed = await sealCodex(parseCodexConfig(runtime.config));
     const amount = { tokens: 100, activeMs: 10_000, attempts: 1, sessions: 1 };
@@ -175,9 +181,46 @@ describe("the control worker counts completed phases", () => {
     });
 
     await runControlWorker(["--source-dir", runtime.dir, "--execution-id", "execution-1", "--nonce", "nonce-1"]);
+    return { controlDir, envelope };
+  }
+
+  // Rewritten for agent selection (2026-09-26, human ruling: "同意修改几个仓库的现有test"; controller ruling W1-19): the
+  // worker reads the sealed materialized agent config for the same integration-mode fake codex and a protocol-2
+  // envelope carrying its hash and selection; it still counts exactly the three phases completed with a result, the
+  // codex adapter still registers three groups, and the run still proves isolation.
+  // ERRATUM (human ruling S6, 2026-09-27, session f341f05f): the envelope named above is now protocol 3, work tagged kind "loop".
+  it("writes one count per phase a registering adapter completed, and the run still proves isolation", async () => {
+    const runtime = await codexFixture("integration");
+    const { controlDir, envelope } = await runWorker(runtime);
 
     expect(JSON.parse(await readFile(join(controlDir, "phases-completed.json"), "utf8"))).toEqual({ count: 3 });
-    expect(JSON.parse(await readFile(join(controlDir, "processes.json"), "utf8"))).toHaveLength(3);
+    // One group for each agent phase, and one for the required check that ran before the verifier.
+    expect((JSON.parse(await readFile(join(controlDir, "processes.json"), "utf8")) as Array<{ phase: string }>).map(({ phase }) => phase))
+      .toEqual([expect.anything(), expect.anything(), "verify-check", expect.anything()]);
     expect((await collectExecution(envelope, 0)).candidate?.stopProof).toMatchObject({ isolated: true });
+  });
+
+  // Spec 2026-12-26-one-command-runner-design.md §2: a check sends no prompt, so a handoff requested while checks run lets them
+  // finish and the run stops after verify, with its verification and its usage. Mutation: refuse the registration in the worker's
+  // hook as for a phase -> the second check never runs and attempts/1/verify.json is missing, red.
+  it("a handoff requested while the checks run lets them finish and stops after verify", async () => {
+    const runtime = await codexFixture("integration");
+    const prepared = join(runtime.dir, "request.json"), second = join(runtime.dir, "second-check-ran");
+    const request: HandoffRequestV1 = { protocol: 1, requestId: "request-1", runId: "run-1", generation: 1, reason: "human", deadlineAt: new Date(Date.now() + 60_000).toISOString() };
+    await writeFile(prepared, canonicalJson(request), { mode: 0o600 });
+    runtime.contract.verification.verifierType = "command";
+    runtime.contract.verification.requiredChecks = [`mv '${prepared}' '${join(runtime.dir, "control", "handoff-request.json")}'`, `touch '${second}'`];
+
+    const { controlDir, envelope } = await runWorker(runtime);
+
+    expect(existsSync(second)).toBe(true);
+    const events = (await readFile(join(runtime.runDir, "events.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line) as { type: string; detail: string });
+    expect(events.at(-1)).toMatchObject({ type: "handoff_boundary", detail: "handoff requested after verify in attempt 1" });
+    const collected = await collectExecution(envelope, 0);
+    expect(collected.candidate).toMatchObject({ missing: [], stopProof: { isolated: true } });
+    const usage = JSON.parse(await readFile(join(controlDir, "usage.json"), "utf8")) as { events: Array<{ cumulative: unknown }> };
+    expect(usage.events.every(({ cumulative }) => cumulative !== null)).toBe(true);
+    // The verify phase called no agent, so it is not counted as one that must have registered.
+    expect(JSON.parse(await readFile(join(controlDir, "phases-completed.json"), "utf8"))).toEqual({ count: 2 });
   });
 });
