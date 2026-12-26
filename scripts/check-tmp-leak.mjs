@@ -5,7 +5,7 @@
 //
 // Exit 0: the suite ran and left nothing behind. Exit 1: it left entries (listed, directory kept for
 // inspection). Exit 2: the suite produced no test results, so "nothing left" would prove nothing.
-// Test failures alone do not fail this check; judge those with scripts/check-known-reds.mjs.
+// Test failures alone do not fail this check: `npm test` judges those.
 //
 // ⚠️ The directory is created under os.tmpdir() with a short name on purpose: tsx puts its IPC socket
 // at `$TMPDIR/tsx-<uid>/<pid>.pipe`, and macOS caps a socket path at 104 bytes. A long TMPDIR turns

@@ -17,12 +17,10 @@
 // A test that reaches a change only transitively, or through a spawned dist/ build, is not selected: test:full runs it.
 // The build always runs first (`npm run build`: the same tsc project as `npm run typecheck`, plus emit), so a test that
 // spawns dist/ runs the source under test -- Orca #644 R9-1 (2026-12-09): tests spawning a stale dist/ ran workers from
-// before a fix and left them alive. Zero selected files is printed as zero, never run as green. When vitest fails,
-// scripts/check-known-reds.mjs reads its JSON report and says whether every red is on the known roster; the exit status
-// stays vitest's.
+// before a fix and left them alive. Zero selected files is printed as zero, never run as green. A red is a red: there is no
+// list of tests that may fail (the known-reds roster was retired on 2026-12-26, Orca session 1eec4433).
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
 const TEST = /^tests\/.+\.test\.ts$/;
@@ -195,13 +193,7 @@ uptime("start");
 const build = spawnSync("npm", ["run", "build"], { cwd: root, stdio: "inherit" });
 let status = build.status ?? 1;
 if (files.length) {
-  const report = join(mkdtempSync(join(tmpdir(), "ccloop-test-")), "vitest.json");
-  const r = spawnSync(vitestBin, ["run", ...files, ...vitestArgs, "--reporter=default", "--reporter=json", `--outputFile.json=${report}`], { cwd: root, stdio: "inherit" });
-  const vitestStatus = r.status ?? 1;
-  if (vitestStatus !== 0 && existsSync(report)) {
-    console.log(`test-affected: vitest failed; the known-reds roster says (report ${report}):`);
-    spawnSync(process.execPath, [join(root, "scripts", "check-known-reds.mjs"), report], { cwd: root, stdio: "inherit" });
-  }
+  const vitestStatus = spawnSync(vitestBin, ["run", ...files, ...vitestArgs], { cwd: root, stdio: "inherit" }).status ?? 1;
   if (status === 0) status = vitestStatus;
 }
 uptime("end");
